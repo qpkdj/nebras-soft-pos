@@ -1,5 +1,5 @@
 // =============================================================================
-// القسم (1 من 10): الاستيرادات، التعريفات، تشغيل التطبيق، وخدمات الأذونات
+// القسم (1 من 10): الاستيرادات، تهيئة SQLite للويندوز، تشغيل التطبيق، والأذونات
 // =============================================================================
 
 import 'dart:async';
@@ -21,6 +21,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:sqflite/sqflite.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 typedef DbRow = Map<String, Object?>;
@@ -33,10 +34,21 @@ final ValueNotifier<bool> nebrasBotVisible = ValueNotifier<bool>(false);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SystemChrome.setPreferredOrientations([
-    DeviceOrientation.portraitUp,
-    DeviceOrientation.portraitDown,
-  ]);
+
+  // تهيئة قاعدة البيانات SQLite لنظام ويندوز 10 (64-bit) ولينكس
+  if (Platform.isWindows || Platform.isLinux) {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+  }
+
+  // تثبيت الاتجاه العمودي على الجوال فقط (وليس على الحاسوب)
+  if (Platform.isAndroid || Platform.isIOS) {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
+    ]);
+  }
+
   runApp(const NebrasPosApp());
 }
 
@@ -107,6 +119,9 @@ class _NebrasPosAppState extends State<NebrasPosApp> {
 class ForceUpdateGuardService {
   static Future<void> exitAppCompletely() async {
     try {
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
+        exit(0);
+      }
       await SystemNavigator.pop();
     } catch (_) {
       exit(0);
@@ -116,6 +131,7 @@ class ForceUpdateGuardService {
 
 class AppPermissionsService {
   static Future<void> requestStartupPermissions() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
       final permissions = <Permission>[
         Permission.camera,
@@ -135,6 +151,7 @@ class AppPermissionsService {
   }
 
   static Future<bool> ensureCameraPermission({bool openSettingsIfDenied = false}) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return true;
     try {
       var status = await Permission.camera.status;
       if (status.isGranted) return true;
@@ -152,6 +169,7 @@ class AppPermissionsService {
   }
 
   static Future<bool> ensureMicrophonePermission({bool openSettingsIfDenied = false}) async {
+    if (!Platform.isAndroid && !Platform.isIOS) return false;
     try {
       var status = await Permission.microphone.status;
       if (status.isGranted) return true;
@@ -169,6 +187,7 @@ class AppPermissionsService {
   }
 
   static Future<void> ensureStoragePermissions() async {
+    if (!Platform.isAndroid && !Platform.isIOS) return;
     try {
       await [
         Permission.storage,
@@ -190,7 +209,7 @@ class CsvExportService {
     await AppPermissionsService.ensureStoragePermissions();
     final dir = await getApplicationDocumentsDirectory();
     final ts = DateTime.now().millisecondsSinceEpoch;
-    final file = File('${dir.path}/${fileNamePrefix}_$ts.csv');
+    final file = File(p.join(dir.path, '${fileNamePrefix}_$ts.csv'));
 
     final buffer = StringBuffer('\uFEFF');
     buffer.writeln(headers.map(_escapeCell).join(','));
@@ -199,7 +218,9 @@ class CsvExportService {
     }
 
     await file.writeAsString(buffer.toString(), encoding: utf8);
-    await Share.shareXFiles([XFile(file.path)], text: shareSubject);
+    if (Platform.isAndroid || Platform.isIOS) {
+      await Share.shareXFiles([XFile(file.path)], text: shareSubject);
+    }
     return file;
   }
 
@@ -227,6 +248,13 @@ class DatabaseHelper {
   }
 
   Future<String> getDatabaseFilePath() async {
+    if (Platform.isWindows || Platform.isLinux) {
+      final supportDir = await getApplicationSupportDirectory();
+      if (!await supportDir.exists()) {
+        await supportDir.create(recursive: true);
+      }
+      return p.join(supportDir.path, _dbName);
+    }
     final dbDir = await getDatabasesPath();
     return p.join(dbDir, _dbName);
   }
@@ -1656,11 +1684,9 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
   }
 
-  // محتوى لوحة التحكم الرئيسية (مشترك بين الجوال والحاسوب مع اختلاف عدد الأعمدة)
   Widget _buildDashboardContent({required bool isDesktop}) {
     return Column(
       children: [
-        // الشريط العلوي للنظام
         Container(
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
           decoration: BoxDecoration(
@@ -1726,8 +1752,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
             ],
           ),
         ),
-
-        // شريط الملخص السريع
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
           child: _loading
@@ -1762,8 +1786,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   ],
                 ),
         ),
-
-        // شبكة الأقسام الرئيسية (4 أعمدة على الحاسوب، وعمودان على الجوال)
         Expanded(
           child: GridView.count(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
@@ -1829,7 +1851,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
   }
 
-  // القائمة الجانبية لنسخة الحاسوب
   Widget _buildDesktopSidebar() {
     const items = <({String label, IconData icon})>[
       (label: 'الرئيسية', icon: Icons.dashboard_rounded),
@@ -2019,7 +2040,7 @@ class _SalesScreenState extends State<SalesScreen> {
   int? _selectedCategoryId;
   int? _selectedCustomerId;
   String? _selectedCustomerName;
-  String _priceTier = 'sale_price'; // sale_price | wholesale_price | special_price
+  String _priceTier = 'sale_price';
   String _searchQuery = '';
   double _discount = 0.0;
   bool _loading = true;
@@ -2126,7 +2147,6 @@ class _SalesScreenState extends State<SalesScreen> {
     }
   }
 
-  // التقاط قارئ الباركود USB أو البحث بالضغط على Enter
   Future<void> _onSearchSubmitted(String query) async {
     final code = query.trim();
     if (code.isEmpty) return;
@@ -2441,7 +2461,7 @@ class _SalesScreenState extends State<SalesScreen> {
     }
 
     final total = _grandTotal;
-    String payMode = 'cash'; // cash | credit | partial
+    String payMode = 'cash';
     final paidCtrl = TextEditingController(text: total.toStringAsFixed(2));
     final notesCtrl = TextEditingController();
     bool printReceipt = true;
@@ -2699,7 +2719,6 @@ class _SalesScreenState extends State<SalesScreen> {
     }).toList();
   }
 
-  // شريط البحث + التسعيرة (مشترك)
   Widget _buildSearchAndTierBar({required bool isDesktop}) {
     final isMobilePlatform = Platform.isAndroid || Platform.isIOS;
     return Container(
@@ -2780,7 +2799,6 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 
-  // شريط التصنيفات لنسخة الحاسوب
   Widget _buildDesktopCategoriesBar() {
     if (_categories.isEmpty) return const SizedBox.shrink();
     return Container(
@@ -2814,7 +2832,6 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 
-  // جدول السلة + الشريط السفلي للإجمالي والحفظ (مشترك)
   Widget _buildCartPanel({required bool isDesktop}) {
     final secondaryTotal = _exchangeRate > 0 ? (_grandTotal / _exchangeRate) : 0.0;
     return Column(
@@ -2848,7 +2865,6 @@ class _SalesScreenState extends State<SalesScreen> {
               ],
             ),
           ),
-        // ترويسة جدول السلة
         Container(
           color: const Color(0xFFE5E7EB),
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
@@ -2861,8 +2877,6 @@ class _SalesScreenState extends State<SalesScreen> {
             ],
           ),
         ),
-
-        // قائمة أصناف الفاتورة الحالية
         Expanded(
           child: _cartItems.isEmpty
               ? Center(
@@ -2957,8 +2971,6 @@ class _SalesScreenState extends State<SalesScreen> {
                   },
                 ),
         ),
-
-        // الشريط السفلي للإجمالي والحفظ والخصم
         Container(
           padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
           decoration: const BoxDecoration(
@@ -3115,7 +3127,6 @@ class _SalesScreenState extends State<SalesScreen> {
             body: isDesktop
                 ? Row(
                     children: [
-                      // النصف الأيمن: البحث + التصنيفات + شبكة الأصناف
                       Expanded(
                         flex: 6,
                         child: Column(
@@ -3205,7 +3216,6 @@ class _SalesScreenState extends State<SalesScreen> {
                         ),
                       ),
                       const VerticalDivider(width: 1),
-                      // النصف الأيسر: سلة الفاتورة والحساب والطباعة
                       Expanded(
                         flex: 5,
                         child: _buildCartPanel(isDesktop: true),
@@ -3215,7 +3225,6 @@ class _SalesScreenState extends State<SalesScreen> {
                 : Column(
                     children: [
                       _buildSearchAndTierBar(isDesktop: false),
-                      // شريط الأصناف السريعة للجوال
                       SizedBox(
                         height: 82,
                         child: _loading
@@ -3293,7 +3302,7 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 }
 // =============================================================================
-// القسم (6 من 10): شاشة المشتريات (PurchasesScreen) مع البحث الصوتي والصلاحيات
+// القسم (6 من 10): شاشة المشتريات والتوريد (PurchasesScreen)
 // =============================================================================
 
 class PurchasesScreen extends StatefulWidget {
@@ -3306,115 +3315,91 @@ class PurchasesScreen extends StatefulWidget {
 class _PurchasesScreenState extends State<PurchasesScreen> {
   DbRows _allProducts = [];
   DbRows _suppliers = [];
-  final DbRows _purchaseItems = [];
+  final DbRows _cartItems = [];
 
   String _currencySymbol = 'ريال';
-  double _exchangeRate = 1.0;
-
-  DateTime _invoiceDate = DateTime.now();
   int? _selectedSupplierId;
   String? _selectedSupplierName;
-  String _search = '';
+  String _searchQuery = '';
+  double _discount = 0.0;
+  bool _loading = true;
   bool _saving = false;
 
-  final TextEditingController _searchController = TextEditingController();
-  final FocusNode _searchFocus = FocusNode();
-  final stt.SpeechToText _speech = stt.SpeechToText();
-  bool _isListening = false;
+  final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _loadInitialData();
+    _loadData();
   }
 
   @override
   void dispose() {
-    _speech.stop();
-    _searchController.dispose();
-    _searchFocus.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
-  String get _formattedInvoiceDate {
-    final y = _invoiceDate.year.toString().padLeft(4, '0');
-    final m = _invoiceDate.month.toString().padLeft(2, '0');
-    final d = _invoiceDate.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
-
-  Future<void> _loadInitialData() async {
+  Future<void> _loadData() async {
+    setState(() => _loading = true);
     final settings = await DatabaseHelper.instance.getSettingsMap();
     final products = await DatabaseHelper.instance.queryAllProducts();
     final suppliers = await DatabaseHelper.instance.queryContacts(type: 'supplier');
-
     if (!mounted) return;
     setState(() {
       _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
-      final rate = double.tryParse((settings['exchange_rate'] ?? '1').trim()) ?? 1.0;
-      _exchangeRate = rate > 0 ? rate : 1.0;
       _allProducts = products;
       _suppliers = suppliers;
+      _loading = false;
     });
   }
 
-  double get _grandTotal {
+  double get _subtotal {
     double sum = 0.0;
-    for (final item in _purchaseItems) {
+    for (final item in _cartItems) {
       sum += (item['total'] as num?)?.toDouble() ?? 0.0;
     }
     return sum;
   }
 
-  Future<void> _pickInvoiceDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _invoiceDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2040),
-    );
-    if (picked != null && mounted) {
-      setState(() => _invoiceDate = picked);
-    }
+  double get _grandTotal {
+    final val = _subtotal - _discount;
+    return val > 0 ? val : 0.0;
   }
 
-  void _addProductToPurchase(DbRow product, {double addQty = 1.0, double? customCost}) {
-    final int? prodId = product['id'] as int?;
-    final String name = (product['name'] ?? '').toString();
-    final double cost = customCost ?? ((product['purchase_price'] as num?)?.toDouble() ?? 0.0);
+  void _addProductToPurchaseCart(DbRow product, {double addQty = 1.0}) {
+    final prodId = product['id'] as int?;
+    final name = (product['name'] ?? '').toString();
+    final costPrice = (product['purchase_price'] as num?)?.toDouble() ?? 0.0;
 
-    final idx = _purchaseItems.indexWhere((e) => e['product_id'] == prodId && prodId != null);
-    setState(() {
-      if (idx != -1) {
-        final curQty = (_purchaseItems[idx]['quantity'] as num?)?.toDouble() ?? 0.0;
-        final nextQty = curQty + addQty;
-        final unitCost = customCost ?? ((_purchaseItems[idx]['unit_price'] as num?)?.toDouble() ?? cost);
-        _purchaseItems[idx]['quantity'] = nextQty;
-        _purchaseItems[idx]['unit_price'] = unitCost;
-        _purchaseItems[idx]['cost_price'] = unitCost;
-        _purchaseItems[idx]['total'] = double.parse((nextQty * unitCost).toStringAsFixed(2));
-      } else {
-        _purchaseItems.add({
+    final idx = _cartItems.indexWhere((e) => e['product_id'] == prodId && prodId != null);
+    if (idx != -1) {
+      final currentQty = (_cartItems[idx]['quantity'] as num?)?.toDouble() ?? 0.0;
+      final nextQty = currentQty + addQty;
+      final unitCost = (_cartItems[idx]['unit_price'] as num?)?.toDouble() ?? costPrice;
+      setState(() {
+        _cartItems[idx]['quantity'] = nextQty;
+        _cartItems[idx]['total'] = double.parse((nextQty * unitCost).toStringAsFixed(2));
+      });
+    } else {
+      setState(() {
+        _cartItems.add({
           'product_id': prodId,
           'product_name': name,
           'quantity': addQty,
-          'unit_price': cost,
-          'cost_price': cost,
-          'total': double.parse((addQty * cost).toStringAsFixed(2)),
+          'unit_price': costPrice,
+          'total': double.parse((addQty * costPrice).toStringAsFixed(2)),
         });
-      }
-      _search = '';
-      _searchController.clear();
-    });
+      });
+    }
   }
 
-  Future<void> _editPurchaseItemDialog(int index) async {
-    final item = _purchaseItems[index];
-    final costCtrl = TextEditingController(
-      text: ((item['unit_price'] as num?)?.toDouble() ?? 0.0).toString(),
-    );
+  Future<void> _editCartItemDialog(int index) async {
+    final item = _cartItems[index];
     final qtyCtrl = TextEditingController(
       text: ((item['quantity'] as num?)?.toDouble() ?? 1.0).toString(),
+    );
+    final costCtrl = TextEditingController(
+      text: ((item['unit_price'] as num?)?.toDouble() ?? 0.0).toString(),
     );
 
     await showDialog<void>(
@@ -3422,8 +3407,6 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
           title: Text(
             (item['product_name'] ?? '').toString(),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
@@ -3432,19 +3415,19 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             mainAxisSize: MainAxisSize.min,
             children: [
               TextField(
-                controller: costCtrl,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
-                  labelText: 'سعر التكلفة ($_currencySymbol)',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
                 controller: qtyCtrl,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 decoration: const InputDecoration(
                   labelText: 'الكمية المشتراة',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: costCtrl,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: const InputDecoration(
+                  labelText: 'سعر الشراء (التكلفة للوحدة)',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -3453,10 +3436,10 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           actions: [
             TextButton(
               onPressed: () {
-                setState(() => _purchaseItems.removeAt(index));
+                setState(() => _cartItems.removeAt(index));
                 Navigator.of(ctx).pop();
               },
-              child: const Text('حذف الصنف', style: TextStyle(color: Color(0xFFDC2626))),
+              child: const Text('حذف', style: TextStyle(color: Color(0xFFDC2626))),
             ),
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(),
@@ -3464,16 +3447,15 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
             ),
             FilledButton(
               onPressed: () {
-                final c = double.tryParse(costCtrl.text.trim()) ?? 0.0;
                 final q = double.tryParse(qtyCtrl.text.trim()) ?? 0.0;
+                final c = double.tryParse(costCtrl.text.trim()) ?? 0.0;
                 if (q <= 0) {
-                  setState(() => _purchaseItems.removeAt(index));
+                  setState(() => _cartItems.removeAt(index));
                 } else {
                   setState(() {
-                    _purchaseItems[index]['unit_price'] = c;
-                    _purchaseItems[index]['cost_price'] = c;
-                    _purchaseItems[index]['quantity'] = q;
-                    _purchaseItems[index]['total'] = double.parse((c * q).toStringAsFixed(2));
+                    _cartItems[index]['quantity'] = q;
+                    _cartItems[index]['unit_price'] = c;
+                    _cartItems[index]['total'] = double.parse((q * c).toStringAsFixed(2));
                   });
                 }
                 Navigator.of(ctx).pop();
@@ -3486,397 +3468,6 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     );
   }
 
-  Future<void> _onSearchSubmitted(String query) async {
-    final q = query.trim();
-    if (q.isEmpty) return;
-
-    final byBarcode = await DatabaseHelper.instance.findProductByBarcode(q);
-    if (byBarcode != null) {
-      _addProductToPurchase(byBarcode);
-      return;
-    }
-
-    final matches = _allProducts.where((p) {
-      final name = (p['name'] ?? '').toString().toLowerCase();
-      final code = (p['barcode'] ?? '').toString().toLowerCase();
-      return name.contains(q.toLowerCase()) || code.contains(q.toLowerCase());
-    }).toList();
-
-    if (matches.length == 1) {
-      _addProductToPurchase(matches.first);
-    } else if (matches.isEmpty && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('لم يتم العثور على "$q" في المخزن'),
-          action: SnackBarAction(
-            label: 'إضافة كمنتج جديد',
-            onPressed: () => _quickCreateProductDialog(initialName: q),
-          ),
-        ),
-      );
-    }
-  }
-
-  Future<void> _scanBarcodeForPurchase() async {
-    final code = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => const BarcodeScannerScreen(title: 'مسح باركود للمشتريات'),
-      ),
-    );
-    if (code == null || code.trim().isEmpty || !mounted) return;
-
-    final cleanCode = code.trim();
-    final found = await DatabaseHelper.instance.findProductByBarcode(cleanCode);
-    if (!mounted) return;
-    if (found != null) {
-      _addProductToPurchase(found);
-    } else {
-      await _quickCreateProductDialog(initialBarcode: cleanCode);
-    }
-  }
-
-  Future<void> _quickCreateProductDialog({
-    String initialName = '',
-    String initialBarcode = '',
-  }) async {
-    final nameCtrl = TextEditingController(text: initialName);
-    final barcodeCtrl = TextEditingController(text: initialBarcode);
-    final costCtrl = TextEditingController(text: '0');
-    final saleCtrl = TextEditingController(text: '0');
-    final qtyCtrl = TextEditingController(text: '1');
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'تعريف منتج جديد وإضافته للفاتورة',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  autofocus: initialName.isEmpty,
-                  decoration: const InputDecoration(
-                    labelText: 'اسم المنتج *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: barcodeCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'الباركود',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: costCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'سعر التكلفة *',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: saleCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'سعر البيع',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: qtyCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  decoration: const InputDecoration(
-                    labelText: 'الكمية المشتراة',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1545B5)),
-              onPressed: () async {
-                final pName = nameCtrl.text.trim();
-                if (pName.isEmpty) return;
-                final cost = double.tryParse(costCtrl.text.trim()) ?? 0.0;
-                final sale = double.tryParse(saleCtrl.text.trim()) ?? 0.0;
-                final qty = double.tryParse(qtyCtrl.text.trim()) ?? 1.0;
-                final bCode = barcodeCtrl.text.trim();
-
-                final newId = await DatabaseHelper.instance.insertProduct({
-                  'name': pName,
-                  'barcode': bCode.isEmpty ? null : bCode,
-                  'purchase_price': cost,
-                  'sale_price': sale > 0 ? sale : cost,
-                  'stock_quantity': 0.0,
-                  'min_stock': 2.0,
-                  'is_active': 1,
-                });
-
-                await _loadInitialData();
-                _addProductToPurchase(
-                  {
-                    'id': newId,
-                    'name': pName,
-                    'purchase_price': cost,
-                  },
-                  addQty: qty > 0 ? qty : 1.0,
-                  customCost: cost,
-                );
-                if (ctx.mounted) Navigator.of(ctx).pop();
-              },
-              child: const Text('حفظ وإضافة'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // أوامر البحث الصوتي ونوافذ الصلاحيات
-  // ---------------------------------------------------------------------------
-  Future<void> _openGoogleAppForOfflineVoice() async {
-    final uris = <Uri>[
-      Uri.parse('android-app://com.google.android.googlequicksearchbox'),
-      Uri.parse('googleapp://'),
-      Uri.parse('https://play.google.com/store/apps/details?id=com.google.android.googlequicksearchbox'),
-    ];
-    for (final uri in uris) {
-      try {
-        if (await launchUrl(uri, mode: LaunchMode.externalApplication)) {
-          return;
-        }
-      } catch (_) {}
-    }
-  }
-
-  Future<void> _showMicPermissionDeniedDialog() async {
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-          title: const Text(
-            'صلاحية المايكروفون',
-            style: TextStyle(
-              fontWeight: FontWeight.w500,
-              fontSize: 19,
-              color: Colors.black87,
-            ),
-          ),
-          content: const Text(
-            'صلاحية المايكروفون مرفوضة للتطبيق.\n\n'
-            'الإعدادات ← الأذونات ← الميكروفون ← سماح.',
-            style: TextStyle(
-              fontSize: 15,
-              height: 1.5,
-              color: Colors.black87,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await openAppSettings();
-              },
-              child: const Text(
-                'فتح الإعدادات',
-                style: TextStyle(
-                  color: Color(0xFFE57373),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14.5,
-                ),
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text(
-                'إلغاء',
-                style: TextStyle(
-                  color: Color(0xFFE57373),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14.5,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showOfflineVoiceGuideDialog() async {
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-          title: const Text(
-            'البحث الصوتي بدون إنترنت',
-            style: TextStyle(
-              fontWeight: FontWeight.w500,
-              fontSize: 19,
-              color: Colors.black87,
-            ),
-          ),
-          content: const Text(
-            'لاستخدام الصوت بدون إنترنت حمّل حزمة العربي مرة واحدة (والإنترنت شغّال):\n\n'
-            'تطبيق Google ← صورة الحساب ← الإعدادات ← الصوت ← التعرف على الكلام بلا اتصال بالإنترنت ← الكل ← العربية',
-            style: TextStyle(
-              fontSize: 15,
-              height: 1.5,
-              color: Colors.black87,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await _openGoogleAppForOfflineVoice();
-              },
-              child: const Text(
-                'فتح تطبيق GOOGLE',
-                style: TextStyle(
-                  color: Color(0xFFE57373),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14.5,
-                ),
-              ),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text(
-                'إغلاق',
-                style: TextStyle(
-                  color: Color(0xFFE57373),
-                  fontWeight: FontWeight.w600,
-                  fontSize: 14.5,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _onMicButtonPressed() async {
-    if (_isListening) {
-      await _speech.stop();
-      if (mounted) setState(() => _isListening = false);
-      return;
-    }
-
-    final granted = await AppPermissionsService.ensureMicrophonePermission(
-      openSettingsIfDenied: false,
-    );
-    if (!mounted) return;
-
-    if (!granted) {
-      await _showMicPermissionDeniedDialog();
-      return;
-    }
-
-    bool hadRecognitionError = false;
-    final available = await _speech.initialize(
-      onStatus: (status) {
-        if (!mounted) return;
-        if (status == 'done' || status == 'notListening') {
-          setState(() => _isListening = false);
-        }
-      },
-      onError: (error) {
-        if (!mounted) return;
-        setState(() => _isListening = false);
-        final msg = error.errorMsg.toLowerCase();
-        if (!hadRecognitionError &&
-            (msg.contains('network') ||
-                msg.contains('language') ||
-                msg.contains('no_match') ||
-                msg.contains('client') ||
-                msg.contains('server') ||
-                msg.contains('recognizer'))) {
-          hadRecognitionError = true;
-          _showOfflineVoiceGuideDialog();
-        }
-      },
-    );
-
-    if (!mounted) return;
-
-    if (!available) {
-      await _showOfflineVoiceGuideDialog();
-      return;
-    }
-
-    setState(() {
-      _isListening = true;
-      _search = '';
-      _searchController.clear();
-    });
-
-    await _speech.listen(
-      localeId: 'ar-SA',
-      listenMode: stt.ListenMode.search,
-      partialResults: true,
-      onResult: (result) {
-        if (!mounted) return;
-        final spoken = result.recognizedWords.trim();
-        setState(() {
-          _search = spoken;
-          _searchController.text = spoken;
-          _searchController.selection = TextSelection.fromPosition(
-            TextPosition(offset: _searchController.text.length),
-          );
-        });
-        if (result.finalResult) {
-          setState(() => _isListening = false);
-          if (spoken.isNotEmpty) {
-            _onSearchSubmitted(spoken);
-          }
-        }
-      },
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // اختيار المورد، القائمة السريعة للأصناف، وحفظ فاتورة المشتريات
-  // ---------------------------------------------------------------------------
   Future<void> _openSupplierPickerDialog() async {
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
@@ -3886,24 +3477,19 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'اختيار أو إضافة مورد',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
-          ),
+          title: const Text('اختيار أو إضافة مورد', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5)),
           content: SizedBox(
-            width: double.maxFinite,
+            width: 420,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ListTile(
                     dense: true,
-                    leading: const Icon(Icons.storefront_outlined, color: Color(0xFF1545B5)),
-                    title: const Text('مورد نقدي (عام)', style: TextStyle(fontWeight: FontWeight.bold)),
+                    leading: const Icon(Icons.storefront_outlined, color: Color(0xFF2563EB)),
+                    title: const Text('مورد نقدي (بدون اسم)', style: TextStyle(fontWeight: FontWeight.bold)),
                     trailing: _selectedSupplierId == null
-                        ? const Icon(Icons.check_circle, color: Color(0xFF1545B5))
+                        ? const Icon(Icons.check_circle, color: Color(0xFF2563EB))
                         : null,
                     onTap: () {
                       setState(() {
@@ -3926,8 +3512,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                           final bal = (s['balance'] as num?)?.toDouble() ?? 0.0;
                           return ListTile(
                             dense: true,
-                            title: Text((s['name'] ?? '').toString(), style: const TextWeightW600()),
-                            subtitle: Text('المستحق له: ${bal.toStringAsFixed(2)} $_currencySymbol'),
+                            title: Text((s['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600)),
+                            subtitle: Text('الرصيد المستحق له: ${bal.toStringAsFixed(2)} $_currencySymbol'),
                             trailing: _selectedSupplierId == sid
                                 ? const Icon(Icons.check_circle, color: Color(0xFF1545B5))
                                 : null,
@@ -3946,7 +3532,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                   TextField(
                     controller: nameCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'إضافة مورد جديد *',
+                      labelText: 'اسم مورد جديد *',
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
@@ -3959,7 +3545,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                           controller: phoneCtrl,
                           keyboardType: TextInputType.phone,
                           decoration: const InputDecoration(
-                            labelText: 'هاتف المورد',
+                            labelText: 'رقم الهاتف',
                             isDense: true,
                             border: OutlineInputBorder(),
                           ),
@@ -3998,106 +3584,10 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     );
   }
 
-  Future<void> _openQuickProductGridSheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.65,
-          maxChildSize: 0.9,
-          builder: (_, scrollCtrl) => Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      'اختيار سريع من أصناف المخزن',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    TextButton.icon(
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _quickCreateProductDialog();
-                      },
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('منتج جديد'),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: _allProducts.isEmpty
-                    ? const Center(child: Text('لا توجد أصناف مسجلة في المخزن بعد'))
-                    : GridView.builder(
-                        controller: scrollCtrl,
-                        padding: const EdgeInsets.all(10),
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          childAspectRatio: 2.3,
-                          crossAxisSpacing: 8,
-                          mainAxisSpacing: 8,
-                        ),
-                        itemCount: _allProducts.length,
-                        itemBuilder: (_, idx) {
-                          final prod = _allProducts[idx];
-                          final cost = (prod['purchase_price'] as num?)?.toDouble() ?? 0.0;
-                          final stock = (prod['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-                          return InkWell(
-                            onTap: () {
-                              _addProductToPurchase(prod);
-                              Navigator.of(ctx).pop();
-                            },
-                            borderRadius: BorderRadius.circular(10),
-                            child: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF9FAFB),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: const Color(0xFFD1D5DB)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Text(
-                                    (prod['name'] ?? '').toString(),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'التكلفة: ${cost.toStringAsFixed(1)} | المتوفر: ${stock.toInt()}',
-                                    style: const TextStyle(fontSize: 11.5, color: Colors.black54),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _onSavePurchasePressed() async {
-    if (_purchaseItems.isEmpty) {
+  Future<void> _openSavePurchaseDialog() async {
+    if (_cartItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('أضف صنفاً واحداً على الأقل لحفظ فاتورة المشتريات')),
+        const SnackBar(content: Text('أضف صنفاً واحداً على الأقل لفاتورة المشتريات')),
       );
       return;
     }
@@ -4106,7 +3596,6 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     String payMode = 'cash';
     final paidCtrl = TextEditingController(text: total.toStringAsFixed(2));
     final notesCtrl = TextEditingController();
-    bool printReceipt = false;
 
     await showDialog<void>(
       context: context,
@@ -4120,24 +3609,15 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
           return Directionality(
             textDirection: TextDirection.rtl,
             child: AlertDialog(
-              backgroundColor: Colors.white,
-              surfaceTintColor: Colors.white,
-              title: const Text(
-                'حفظ فاتورة المشتريات',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-              ),
+              title: const Text('حفظ فاتورة المشتريات', style: TextStyle(fontWeight: FontWeight.bold)),
               content: SingleChildScrollView(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'إجمالي الفاتورة: ${total.toStringAsFixed(2)} $_currencySymbol',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF1545B5),
-                      ),
+                      'الإجمالي: ${total.toStringAsFixed(2)} $_currencySymbol',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF1545B5)),
                     ),
                     const SizedBox(height: 4),
                     Text('المورد: ${_selectedSupplierName ?? 'مورد نقدي'}'),
@@ -4177,12 +3657,8 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                       Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Text(
-                          'المتبقي (آجل للمورد): ${remainingVal.toStringAsFixed(2)} $_currencySymbol',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFDC2626),
-                            fontSize: 13.5,
-                          ),
+                          'المتبقي للمورد: ${remainingVal.toStringAsFixed(2)} $_currencySymbol',
+                          style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.bold),
                         ),
                       ),
                     TextField(
@@ -4193,12 +3669,6 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: printReceipt,
-                      onChanged: (v) => setDialogState(() => printReceipt = v ?? false),
-                      title: const Text('طباعة الفاتورة بعد الحفظ', style: TextStyle(fontSize: 13.5)),
-                    ),
                   ],
                 ),
               ),
@@ -4208,62 +3678,46 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
                   child: const Text('إلغاء'),
                 ),
                 FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1545B5)),
                   onPressed: _saving
                       ? null
                       : () async {
                           if (remainingVal > 0 && _selectedSupplierId == null) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
-                                content: Text('اختر اسم المورد أولاً لتسجيل المبلغ الآجل في حسابه'),
-                              ),
+                              const SnackBar(content: Text('اختر اسم المورد أولاً لتسجيل المبلغ الآجل')),
                             );
                             return;
                           }
-
                           setState(() => _saving = true);
                           try {
-                            final invDateIso = DateTime(
-                              _invoiceDate.year,
-                              _invoiceDate.month,
-                              _invoiceDate.day,
-                              DateTime.now().hour,
-                              DateTime.now().minute,
-                            ).toIso8601String();
-
-                            final invId = await DatabaseHelper.instance.createPurchaseInvoice(
+                            await DatabaseHelper.instance.createPurchaseInvoice(
                               supplierId: _selectedSupplierId,
                               supplierName: _selectedSupplierName ?? 'مورد نقدي',
-                              items: DbRows.from(_purchaseItems),
+                              items: DbRows.from(_cartItems),
+                              discount: _discount,
                               paid: paidVal,
                               paymentMethod: payMode,
                               notes: notesCtrl.text.trim(),
-                              invoiceDate: invDateIso,
                             );
-
                             if (ctx.mounted) Navigator.of(ctx).pop();
                             setState(() {
-                              _purchaseItems.clear();
+                              _cartItems.clear();
+                              _discount = 0.0;
                               _selectedSupplierId = null;
                               _selectedSupplierName = null;
                               _saving = false;
                             });
-                            await _loadInitialData();
-
+                            await _loadData();
                             if (mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('تم حفظ فاتورة المشتريات وتحديث المخزون')),
+                                const SnackBar(content: Text('تم حفظ فاتورة المشتريات وتحديث المخزون بنجاح')),
                               );
-                            }
-                            if (printReceipt) {
-                              await ThermalPrintService.printInvoiceById(invId);
                             }
                           } catch (_) {
                             if (mounted) setState(() => _saving = false);
                           }
                         },
                   icon: const Icon(Icons.save_outlined),
-                  label: const Text('حفظ الفاتورة'),
+                  label: const Text('حفظ وتوريد للمخزن'),
                 ),
               ],
             ),
@@ -4273,65 +3727,42 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     );
   }
 
-  Future<void> _openPurchaseMenuSheet() async {
+  Future<void> _openRecentPurchaseInvoices() async {
     final invoices = await DatabaseHelper.instance.queryInvoices(type: 'purchase');
     if (!mounted) return;
-
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+        child: DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.7,
+          builder: (_, scrollCtrl) => Column(
             children: [
-              ListTile(
-                leading: const Icon(Icons.person_search_outlined, color: Color(0xFF1545B5)),
-                title: const Text('تحديد أو إضافة مورد للفاتورة', style: TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text(_selectedSupplierName ?? 'مورد نقدي'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _openSupplierPickerDialog();
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.add_box_outlined, color: Color(0xFF16A34A)),
-                title: const Text('إضافة منتج جديد غير مسجل بالمخزن', style: TextStyle(fontWeight: FontWeight.bold)),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _quickCreateProductDialog();
-                },
+              const Padding(
+                padding: EdgeInsets.all(14),
+                child: Text('سجل فواتير المشتريات', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
               ),
               const Divider(height: 1),
-              const Padding(
-                padding: EdgeInsets.all(10),
-                child: Text('آخر فواتير المشتريات', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-              ),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 220),
+              Expanded(
                 child: invoices.isEmpty
-                    ? const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text('لا توجد فواتير مشتريات سابقة'),
-                      )
+                    ? const Center(child: Text('لا توجد فواتير مشتريات مسجلة بعد'))
                     : ListView.separated(
-                        shrinkWrap: true,
+                        controller: scrollCtrl,
                         itemCount: invoices.length,
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (_, idx) {
                           final inv = invoices[idx];
                           final invId = inv['id'] as int;
                           final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
+                          final dateText = (inv['created_at'] ?? '').toString().replaceAll('T', ' ').split('.').first;
                           return ListTile(
-                            dense: true,
                             title: Text('${inv['invoice_number']} • ${inv['contact_name'] ?? 'مورد نقدي'}'),
-                            subtitle: Text('الإجمالي: ${total.toStringAsFixed(2)} $_currencySymbol'),
+                            subtitle: Text('الإجمالي: ${total.toStringAsFixed(2)} $_currencySymbol • $dateText'),
                             trailing: IconButton(
-                              icon: const Icon(Icons.print_outlined, size: 20),
+                              icon: const Icon(Icons.print_outlined, color: Color(0xFF1545B5)),
                               onPressed: () => ThermalPrintService.printInvoiceById(invId),
                             ),
                           );
@@ -4345,430 +3776,159 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     );
   }
 
+  DbRows get _filteredProducts {
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty) return _allProducts;
+    return _allProducts.where((p) {
+      final name = (p['name'] ?? '').toString().toLowerCase();
+      final barcode = (p['barcode'] ?? '').toString().toLowerCase();
+      return name.contains(q) || barcode.contains(q);
+    }).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final supName = _selectedSupplierName;
-    final secondaryTotal = _exchangeRate > 0 ? (_grandTotal / _exchangeRate) : 0.0;
-    final DbRows matchingSuggestions = _search.trim().isEmpty
-        ? DbRows.empty()
-        : _allProducts
-            .where((p) {
-              final q = _search.trim().toLowerCase();
-              final name = (p['name'] ?? '').toString().toLowerCase();
-              final code = (p['barcode'] ?? '').toString().toLowerCase();
-              return name.contains(q) || code.contains(q);
-            })
-            .take(5)
-            .toList();
-
+    final products = _filteredProducts;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         backgroundColor: const Color(0xFFF3F4F6),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // 1. الشريط العلوي: قائمة | المشتريات | رجوع
-              Container(
-                color: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      tooltip: 'خيارات المشتريات والفواتير السابقة',
-                      icon: const Icon(Icons.menu, color: Colors.black87, size: 28),
-                      onPressed: _openPurchaseMenuSheet,
-                    ),
-                    const Text(
-                      'المشتريات',
-                      style: TextStyle(
-                        fontSize: 21,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF1F2937),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'رجوع',
-                      icon: const Icon(Icons.arrow_forward_ios, color: Colors.black54, size: 21),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
+        appBar: AppBar(
+          title: const Text('المشتريات والتوريد', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5)),
+          actions: [
+            IconButton(
+              tooltip: 'فواتير المشتريات السابقة',
+              icon: const Icon(Icons.receipt_long_outlined),
+              onPressed: _openRecentPurchaseInvoices,
+            ),
+            IconButton(
+              tooltip: 'اختيار المورد',
+              icon: Icon(
+                _selectedSupplierId != null ? Icons.storefront : Icons.add_business_outlined,
+                color: _selectedSupplierId != null ? const Color(0xFF2563EB) : null,
+              ),
+              onPressed: _openSupplierPickerDialog,
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: TextField(
+                controller: _searchCtrl,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                decoration: InputDecoration(
+                  hintText: _selectedSupplierName != null
+                      ? 'المورد: $_selectedSupplierName • ابحث عن صنف...'
+                      : 'ابحث عن صنف لتوريده للمخزن...',
+                  prefixIcon: const Icon(Icons.search),
+                  isDense: true,
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                 ),
               ),
-
-              // 2. صف تاريخ الفاتورة
-              Container(
-                margin: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border.all(color: Colors.grey.shade300),
-                ),
-                child: Row(
-                  children: [
-                    const Expanded(
-                      flex: 4,
-                      child: Center(
-                        child: Text(
-                          'تاريخ الفاتورة',
-                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      flex: 6,
-                      child: InkWell(
-                        onTap: _pickInvoiceDate,
-                        borderRadius: BorderRadius.circular(4),
-                        child: Container(
-                          height: 38,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE0E0E0),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            _formattedInvoiceDate,
-                            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // 3. شريط الأدوات: باركود | حقل البحث | ميكروفون | زر حفظ
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border.all(color: Colors.grey.shade300),
-                ),
-                child: Row(
-                  children: [
-                    // 1. زر قراءة الباركود بالكاميرا
-                    InkWell(
-                      onTap: _scanBarcodeForPurchase,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 48,
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF3F4F6),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.black54, width: 1.4),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            Container(width: 2.5, color: Colors.black87),
-                            Container(width: 1.5, color: Colors.black87),
-                            Container(width: 3, color: Colors.black87),
-                            Container(width: 1.5, color: Colors.black87),
-                            Container(width: 2.5, color: Colors.black87),
-                            Container(width: 1.5, color: Colors.black87),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // 2. حقل البحث النصي أو الصوتي
-                    Expanded(
-                      child: SizedBox(
-                        height: 38,
-                        child: TextField(
-                          controller: _searchController,
-                          focusNode: _searchFocus,
-                          onChanged: (v) => setState(() => _search = v),
-                          onSubmitted: _onSearchSubmitted,
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(fontSize: 14.5),
-                          decoration: InputDecoration(
-                            hintText: _isListening
-                                ? 'بحث'
-                                : (supName != null
-                                    ? 'المورد: $supName'
-                                    : 'ابحث عن منتج أو استخدم الكاميرا'),
-                            hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 13.5),
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                            enabledBorder: const UnderlineInputBorder(
-                              borderSide: BorderSide(color: Colors.black54, width: 1.1),
-                            ),
-                            focusedBorder: const UnderlineInputBorder(
-                              borderSide: BorderSide(color: Color(0xFF1545B5), width: 1.8),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-
-                    // 3. أيقونة الميكروفون (البحث الصوتي)
-                    InkWell(
-                      onTap: _onMicButtonPressed,
-                      onLongPress: _openSupplierPickerDialog,
-                      borderRadius: BorderRadius.circular(20),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          _isListening ? Icons.mic : Icons.mic_none_rounded,
-                          color: _isListening ? const Color(0xFFDC2626) : Colors.black87,
-                          size: 28,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-
-                    // 4. زر القرص المرن (حفظ الفاتورة)
-                    InkWell(
-                      onTap: _onSavePurchasePressed,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        width: 44,
-                        height: 38,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF4B89DC),
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: const Color(0xFF2C5AA0), width: 1.2),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                              child: const Text(
-                                'حفظ',
-                                style: TextStyle(
-                                  color: Colors.black,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 10.5,
-                                  height: 1.1,
+            ),
+            SizedBox(
+              height: 82,
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      itemCount: products.length,
+                      itemBuilder: (_, idx) {
+                        final prod = products[idx];
+                        final cost = (prod['purchase_price'] as num?)?.toDouble() ?? 0.0;
+                        return Container(
+                          width: 145,
+                          margin: const EdgeInsets.only(left: 8),
+                          child: Material(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(10),
+                            elevation: 1,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => _addProductToPurchaseCart(prod),
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      (prod['name'] ?? '').toString(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                    ),
+                                    Text(
+                                      'التكلفة: ${cost.toStringAsFixed(1)} $_currencySymbol',
+                                      style: const TextStyle(fontSize: 12, color: Color(0xFF2563EB)),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Container(
-                              width: 22,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFD6E4F0),
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
-                  ],
-                ),
-              ),
-
-              // اقتراحات البحث الفوري أسفل شريط البحث
-              if (matchingSuggestions.isNotEmpty)
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    border: Border.all(color: const Color(0xFF93C5FD)),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _cartItems.isEmpty
+                  ? const Center(child: Text('اختر الأصناف أعلاه لإضافتها لفاتورة المشتريات'))
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      itemCount: _cartItems.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (_, idx) {
+                        final item = _cartItems[idx];
+                        final qty = (item['quantity'] as num?)?.toDouble() ?? 1.0;
+                        final cost = (item['unit_price'] as num?)?.toDouble() ?? 0.0;
+                        final total = (item['total'] as num?)?.toDouble() ?? 0.0;
+                        return ListTile(
+                          tileColor: Colors.white,
+                          onTap: () => _editCartItemDialog(idx),
+                          title: Text((item['product_name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text('الكمية: $qty × التكلفة: ${cost.toStringAsFixed(2)}'),
+                          trailing: Text(
+                            '${total.toStringAsFixed(2)} $_currencySymbol',
+                            style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2563EB)),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Container(
+              padding: const EdgeInsets.all(12),
+              color: Colors.white,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'الإجمالي: ${_grandTotal.toStringAsFixed(2)} $_currencySymbol',
+                      style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.bold, color: Color(0xFF1545B5)),
+                    ),
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: matchingSuggestions.map((prod) {
-                      final cost = (prod['purchase_price'] as num?)?.toDouble() ?? 0.0;
-                      return ListTile(
-                        dense: true,
-                        title: Text((prod['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
-                        trailing: Text('التكلفة: ${cost.toStringAsFixed(1)}'),
-                        onTap: () => _addProductToPurchase(prod),
-                      );
-                    }).toList(),
+                  FilledButton.icon(
+                    onPressed: _openSavePurchaseDialog,
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('حفظ المشتريات'),
                   ),
-                ),
-
-              // 4. رأس الجدول: المنتج | التكلفه | الكمية | الإجمالي
-              Container(
-                margin: const EdgeInsets.only(top: 4),
-                color: const Color(0xFFE5E7EB),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                child: const Row(
-                  children: [
-                    Expanded(flex: 4, child: Text('المنتج', style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500))),
-                    Expanded(flex: 2, child: Text('التكلفه', textAlign: TextAlign.center, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500))),
-                    Expanded(flex: 2, child: Text('الكمية', textAlign: TextAlign.center, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500))),
-                    Expanded(flex: 2, child: Text('الإجمالي', textAlign: TextAlign.left, style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500))),
-                  ],
-                ),
+                ],
               ),
-
-              // 5. جدول أصناف فاتورة المشتريات + الزر العائم للشبكة السريعة
-              Expanded(
-                child: Stack(
-                  children: [
-                    _purchaseItems.isEmpty
-                        ? const SizedBox.expand()
-                        : ListView.separated(
-                            itemCount: _purchaseItems.length,
-                            separatorBuilder: (_, __) => Divider(height: 1, color: Colors.grey.shade300),
-                            itemBuilder: (_, idx) {
-                              final item = _purchaseItems[idx];
-                              final cost = (item['unit_price'] as num?)?.toDouble() ?? 0.0;
-                              final qty = (item['quantity'] as num?)?.toDouble() ?? 1.0;
-                              final lineTotal = (item['total'] as num?)?.toDouble() ?? 0.0;
-
-                              return InkWell(
-                                onTap: () => _editPurchaseItemDialog(idx),
-                                child: Container(
-                                  color: Colors.white,
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        flex: 4,
-                                        child: Text(
-                                          (item['product_name'] ?? '').toString(),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        flex: 2,
-                                        child: Text(
-                                          cost.toStringAsFixed(2),
-                                          textAlign: TextAlign.center,
-                                          style: const TextStyle(fontSize: 13.5),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        flex: 2,
-                                        child: Text(
-                                          qty.toString(),
-                                          textAlign: TextAlign.center,
-                                          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        flex: 2,
-                                        child: Text(
-                                          lineTotal.toStringAsFixed(2),
-                                          textAlign: TextAlign.left,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.bold,
-                                            color: Color(0xFF1545B5),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                    Positioned(
-                      left: 14,
-                      bottom: 14,
-                      child: FloatingActionButton.small(
-                        heroTag: 'purchase_grid_fab',
-                        backgroundColor: const Color(0xFFD1D5DB),
-                        foregroundColor: Colors.black87,
-                        elevation: 2,
-                        tooltip: 'اختيار سريع من الأصناف',
-                        onPressed: _openQuickProductGridSheet,
-                        child: const Icon(Icons.apps_rounded, size: 22),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // 6. الشريط السفلي للإجمالي والعملة الثانية
-              Container(
-                color: const Color(0xFFE5E7EB),
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  children: [
-                    const Text(
-                      'الإجمالي',
-                      style: TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.bold,
-                        color: Color(0xFF1F2937),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: 5,
-                      child: Container(
-                        height: 40,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE6EE9C),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.black38),
-                        ),
-                        child: Text(
-                          _grandTotal.toStringAsFixed(2),
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFD32F2F),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text(
-                      'ع.ق',
-                      style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      flex: 3,
-                      child: Container(
-                        height: 40,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF3F4F6),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: Colors.black38),
-                        ),
-                        child: Text(
-                          secondaryTotal.toStringAsFixed(1),
-                          style: const TextStyle(
-                            fontSize: 16.5,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFFD32F2F),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
-
-class TextWeightW600 extends TextStyle {
-  const TextWeightW600() : super(fontWeight: FontWeight.w600);
-}
 // =============================================================================
-// القسم (7 من 10): واجهة المخزون (InventoryScreen) + إضافة منتج + إضافة تصنيف
+// القسم (7 من 10): شاشة المخزون والأصناف والباركود (InventoryScreen)
 // =============================================================================
 
 class InventoryScreen extends StatefulWidget {
@@ -4779,320 +3939,54 @@ class InventoryScreen extends StatefulWidget {
 }
 
 class _InventoryScreenState extends State<InventoryScreen> {
-  String _currencySymbol = 'ريال';
-
-  @override
-  void initState() {
-    super.initState();
-    _loadCurrency();
-  }
-
-  Future<void> _loadCurrency() async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    if (!mounted) return;
-    setState(() {
-      _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
-    });
-  }
-
-  // 1. اضافة منتج جديد
-  Future<void> _openAddNewProductScreen() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const _AddNewProductScreen(),
-      ),
-    );
-  }
-
-  // 2. عرض المنتجات
-  Future<void> _openProductsListScreen() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => _InventoryProductsViewScreen(currencySymbol: _currencySymbol),
-      ),
-    );
-  }
-
-  // 3. اضافة تصنيف جديد
-  Future<void> _openAddNewCategoryScreen() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const _AddNewCategoryScreen(),
-      ),
-    );
-  }
-
-  // 4. تعديل اسعار المنتجات
-  Future<void> _openBulkPriceEditorScreen() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => _BulkPriceEditScreen(currencySymbol: _currencySymbol),
-      ),
-    );
-  }
-
-  Widget _buildInventoryMenuCard({
-    required Widget iconWidget,
-    required String title,
-    required VoidCallback onTap,
-  }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 13),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(4),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0F000000),
-            blurRadius: 4,
-            offset: Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 18),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 34,
-                  height: 34,
-                  child: Center(child: iconWidget),
-                ),
-                const SizedBox(width: 18),
-                Expanded(
-                  child: Text(
-                    title,
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      fontSize: 16.5,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF262626),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF3F4F6),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // الترويسة العلوية: أيقونة الصندوق الذهبي وعنوان "المخزون"
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 16, 20, 18),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 68,
-                      height: 68,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFE5E7EB),
-                        shape: BoxShape.circle,
-                      ),
-                      child: Center(
-                        child: CustomPaint(
-                          size: const Size(38, 38),
-                          painter: _IsometricBoxPainter(),
-                        ),
-                      ),
-                    ),
-                    const Expanded(
-                      child: Center(
-                        child: Text(
-                          'المخزون',
-                          style: TextStyle(
-                            fontSize: 23,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1F2937),
-                          ),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'رجوع',
-                      icon: const Icon(Icons.arrow_forward_ios, color: Colors.black38, size: 20),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-              ),
-
-              // البطاقات الأربع في شاشة المخزون
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                  children: [
-                    _buildInventoryMenuCard(
-                      iconWidget: const Icon(Icons.add, color: Color(0xFF7CB342), size: 32),
-                      title: 'اضافة منتج جديد',
-                      onTap: _openAddNewProductScreen,
-                    ),
-                    _buildInventoryMenuCard(
-                      iconWidget: const Icon(Icons.search, color: Color(0xFF8E8E93), size: 30),
-                      title: 'عرض المنتجات',
-                      onTap: _openProductsListScreen,
-                    ),
-                    _buildInventoryMenuCard(
-                      iconWidget: const Icon(Icons.add, color: Color(0xFF7CB342), size: 32),
-                      title: 'اضافة تصنيف جديد',
-                      onTap: _openAddNewCategoryScreen,
-                    ),
-                    _buildInventoryMenuCard(
-                      iconWidget: const Icon(Icons.swap_horiz_rounded, color: Color(0xFF424242), size: 32),
-                      title: 'تعديل اسعار المنتجات',
-                      onTap: _openBulkPriceEditorScreen,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------------------------
-// شاشة إضافة منتج جديد الكاملة
-// -----------------------------------------------------------------------------
-class _AddNewProductScreen extends StatefulWidget {
-  const _AddNewProductScreen();
-
-  @override
-  State<_AddNewProductScreen> createState() => _AddNewProductScreenState();
-}
-
-class _AddNewProductScreenState extends State<_AddNewProductScreen> {
-  final TextEditingController _barcodeCtrl = TextEditingController();
-  final TextEditingController _nameCtrl = TextEditingController();
-  final TextEditingController _descCtrl = TextEditingController();
-  final TextEditingController _sale1Ctrl = TextEditingController(text: '0.0');
-  final TextEditingController _sale2Ctrl = TextEditingController(text: '0.0');
-  final TextEditingController _sale3Ctrl = TextEditingController(text: '0.0');
-  final TextEditingController _costCtrl = TextEditingController(text: '0.0');
-  final TextEditingController _qtyCtrl = TextEditingController(text: '0');
-  final TextEditingController _minStockCtrl = TextEditingController(text: '0');
-  final TextEditingController _unitPackCtrl = TextEditingController(text: '0');
-
-  DateTime _expiryDate = DateTime.now();
-  String _selectedTax = '---';
-  int? _selectedCategoryId;
-  String _selectedUnit = '---';
-  String _selectedHigherUnit = '---';
-  String _selectedTileColor = 'اصفر';
-  String? _imagePath;
-  bool _saving = false;
-
+  DbRows _products = [];
   DbRows _categories = [];
-  final List<String> _units = ['---', 'حبة', 'كرتون', 'درزن', 'علبة', 'طقم'];
-  final List<String> _higherUnits = ['---', 'كرتون', 'شدة', 'صندوق'];
-  final List<String> _taxOptions = ['---', '5%', '15%'];
-  final List<String> _tileColors = [
-    'اصفر',
-    'اخضر',
-    'ازرق',
-    'احمر',
-    'برتقالي',
-    'بنفسجي',
-    'رمادي',
-  ];
+  String _currencySymbol = 'ريال';
+  String _searchQuery = '';
+  bool _onlyLowStock = false;
+  bool _loading = true;
+
+  final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _barcodeCtrl.text = _generateDefaultBarcode();
-    _loadCategories();
+    _loadInventory();
   }
 
   @override
   void dispose() {
-    _barcodeCtrl.dispose();
-    _nameCtrl.dispose();
-    _descCtrl.dispose();
-    _sale1Ctrl.dispose();
-    _sale2Ctrl.dispose();
-    _sale3Ctrl.dispose();
-    _costCtrl.dispose();
-    _qtyCtrl.dispose();
-    _minStockCtrl.dispose();
-    _unitPackCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
-  String _generateDefaultBarcode() {
-    final now = DateTime.now();
-    final yy = (now.year % 100).toString().padLeft(2, '0');
-    final mm = now.month.toString().padLeft(2, '0');
-    final dd = now.day.toString().padLeft(2, '0');
-    final suffix = (now.millisecondsSinceEpoch % 1000000).toString().padLeft(6, '0');
-    return '$yy$mm$dd$suffix';
-  }
-
-  String get _formattedExpiryDate {
-    final y = _expiryDate.year.toString().padLeft(4, '0');
-    final m = _expiryDate.month.toString().padLeft(2, '0');
-    final d = _expiryDate.day.toString().padLeft(2, '0');
-    return '$y-$m-$d';
-  }
-
-  Future<void> _loadCategories() async {
-    final cats = await DatabaseHelper.instance.queryAllCategories();
+  Future<void> _loadInventory() async {
+    setState(() => _loading = true);
+    final settings = await DatabaseHelper.instance.getSettingsMap();
+    final products = await DatabaseHelper.instance.queryAllProducts();
+    final categories = await DatabaseHelper.instance.queryAllCategories();
     if (!mounted) return;
-    setState(() => _categories = cats);
+    setState(() {
+      _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
+      _products = products;
+      _categories = categories;
+      _loading = false;
+    });
   }
 
-  Future<void> _scanBarcode() async {
-    final scanned = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => const BarcodeScannerScreen(title: 'قراءة رقم المنتج (Barcode)'),
-      ),
-    );
-    if (scanned != null && scanned.isNotEmpty && mounted) {
-      setState(() => _barcodeCtrl.text = scanned.trim());
-    }
-  }
-
-  Future<void> _pickExpiryDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _expiryDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2040),
-    );
-    if (picked != null && mounted) {
-      setState(() => _expiryDate = picked);
-    }
-  }
-
-  Future<void> _addNewUnitDialog() async {
-    final unitNameCtrl = TextEditingController();
+  Future<void> _addCategoryDialog() async {
+    final ctrl = TextEditingController();
     await showDialog<void>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: const Text('إضافة وحدة جديدة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+          title: const Text('إضافة تصنيف جديد', style: TextStyle(fontWeight: FontWeight.bold)),
           content: TextField(
-            controller: unitNameCtrl,
+            controller: ctrl,
             autofocus: true,
             decoration: const InputDecoration(
-              labelText: 'اسم الوحدة (مثلاً: باكت، متر، كيس)',
+              labelText: 'اسم التصنيف (مثلاً: إلكترونيات، جوالات)',
               border: OutlineInputBorder(),
             ),
           ),
@@ -5102,2884 +3996,13 @@ class _AddNewProductScreenState extends State<_AddNewProductScreen> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF7CB342)),
-              onPressed: () {
-                final u = unitNameCtrl.text.trim();
-                if (u.isNotEmpty) {
-                  setState(() {
-                    if (!_units.contains(u)) _units.add(u);
-                    _selectedUnit = u;
-                  });
-                }
-                Navigator.of(ctx).pop();
-              },
-              child: const Text('إضافة'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showUnitHelpDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('شرح نظام الوحدات والعبوة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          content: const Text(
-            '• الوحدة: الوحدة الأساسية للبيع (مثل: حبة).\n'
-            '• عبوة الوحدة: عدد الحبات داخل العبوة الأعلى (مثل: 12).\n'
-            '• العبوة الأعلى: وحدة الجملة الكبرى (مثل: كرتون أو درزن).',
-            style: TextStyle(height: 1.5, fontSize: 14),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('حسناً'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _pickProductImage({required bool fromCamera}) async {
-    if (fromCamera) {
-      await AppPermissionsService.ensureCameraPermission(openSettingsIfDenied: true);
-    } else {
-      await AppPermissionsService.ensureStoragePermissions();
-    }
-
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.image,
-    );
-    if (result == null || result.files.single.path == null) return;
-
-    try {
-      final srcFile = File(result.files.single.path!);
-      final appDir = await getApplicationDocumentsDirectory();
-      final imagesDir = Directory('${appDir.path}/product_images');
-      if (!await imagesDir.exists()) {
-        await imagesDir.create(recursive: true);
-      }
-      final ext = srcFile.path.split('.').last;
-      final destPath = '${imagesDir.path}/prod_${DateTime.now().millisecondsSinceEpoch}.$ext';
-      await srcFile.copy(destPath);
-      if (!mounted) return;
-      setState(() => _imagePath = destPath);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _imagePath = result.files.single.path);
-    }
-  }
-
-  Future<void> _saveProduct() async {
-    final name = _nameCtrl.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('يرجى إدخال اسم المنتج أولاً')),
-      );
-      return;
-    }
-
-    setState(() => _saving = true);
-    try {
-      final barcode = _barcodeCtrl.text.trim();
-      final s1 = double.tryParse(_sale1Ctrl.text.trim()) ?? 0.0;
-      final s2 = double.tryParse(_sale2Ctrl.text.trim()) ?? 0.0;
-      final s3 = double.tryParse(_sale3Ctrl.text.trim()) ?? 0.0;
-      final cost = double.tryParse(_costCtrl.text.trim()) ?? 0.0;
-      final qty = double.tryParse(_qtyCtrl.text.trim()) ?? 0.0;
-      final minStock = double.tryParse(_minStockCtrl.text.trim()) ?? 0.0;
-
-      final newId = await DatabaseHelper.instance.insertProduct({
-        'name': name,
-        'category_id': _selectedCategoryId,
-        'barcode': barcode.isEmpty ? null : barcode,
-        'purchase_price': cost,
-        'sale_price': s1,
-        'wholesale_price': s2,
-        'special_price': s3,
-        'stock_quantity': qty,
-        'min_stock': minStock,
-        'is_active': 1,
-      });
-
-      final db = await DatabaseHelper.instance.database;
-      const extraColumns = [
-        'description TEXT',
-        'expiry_date TEXT',
-        'tax_rate TEXT',
-        'unit_name TEXT',
-        'unit_pack REAL',
-        'higher_unit TEXT',
-        'tile_color TEXT',
-        'image_path TEXT',
-      ];
-      for (final colDef in extraColumns) {
-        try {
-          await db.execute('ALTER TABLE products ADD COLUMN $colDef');
-        } catch (_) {}
-      }
-
-      await db.update(
-        'products',
-        {
-          'description': _descCtrl.text.trim(),
-          'expiry_date': _formattedExpiryDate,
-          'tax_rate': _selectedTax,
-          'unit_name': _selectedUnit,
-          'unit_pack': double.tryParse(_unitPackCtrl.text.trim()) ?? 0.0,
-          'higher_unit': _selectedHigherUnit,
-          'tile_color': _selectedTileColor,
-          'image_path': _imagePath,
-        },
-        where: 'id = ?',
-        whereArgs: [newId],
-      );
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تم حفظ المنتج "$name" بنجاح')),
-      );
-      Navigator.of(context).pop(true);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('حدث خطأ أثناء حفظ بيانات المنتج')),
-      );
-    }
-  }
-
-  InputDecoration _roundedInputDecoration() {
-    return InputDecoration(
-      filled: true,
-      fillColor: Colors.white,
-      isDense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFFA7B8C8), width: 1.5),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: Color(0xFF1545B5), width: 1.8),
-      ),
-    );
-  }
-
-  Widget _sectionLabel(String text) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 5, top: 8),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: Text(
-          text,
-          style: const TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF262626),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Color _getColorPreview(String colorName) {
-    switch (colorName) {
-      case 'اصفر':
-        return const Color(0xFFFACC15);
-      case 'اخضر':
-        return const Color(0xFF22C55E);
-      case 'ازرق':
-        return const Color(0xFF3B82F6);
-      case 'احمر':
-        return const Color(0xFFEF4444);
-      case 'برتقالي':
-        return const Color(0xFFF97316);
-      case 'بنفسجي':
-        return const Color(0xFFA855F7);
-      default:
-        return const Color(0xFF9CA3AF);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF7F7F7),
-        appBar: AppBar(
-          backgroundColor: const Color(0xFFF7F7F7),
-          elevation: 0.5,
-          surfaceTintColor: const Color(0xFFF7F7F7),
-          automaticallyImplyLeading: false,
-          titleSpacing: 12,
-          title: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_forward_ios, color: Colors.black54, size: 20),
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                  const Text(
-                    'اضافة منتج جديد',
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1F2937),
-                    ),
-                  ),
-                ],
-              ),
-              // زر القرص المرن (حفظ)
-              InkWell(
-                onTap: _saving ? null : _saveProduct,
-                borderRadius: BorderRadius.circular(6),
-                child: Container(
-                  width: 44,
-                  height: 40,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF4B89DC),
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: const Color(0xFF2C5AA0), width: 1.2),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                        child: const Text(
-                          'حفظ',
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 10.5,
-                            height: 1.1,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Container(
-                        width: 22,
-                        height: 11,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFD6E4F0),
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        body: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 1. رقم المنتج (Barcode) + زر قراءة
-              _sectionLabel('رقم المنتج(Barcode)'),
-              Row(
-                children: [
-                  Expanded(
-                    flex: 4,
-                    child: SizedBox(
-                      height: 44,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFE0E0E0),
-                          foregroundColor: Colors.black87,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                        ),
-                        onPressed: _scanBarcode,
-                        child: const Text(
-                          'قراءة',
-                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 6,
-                    child: TextField(
-                      controller: _barcodeCtrl,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFFD81B60),
-                        backgroundColor: Color(0xFFFCE4EC),
-                      ),
-                      decoration: _roundedInputDecoration(),
-                    ),
-                  ),
-                ],
-              ),
-
-              // 2. اسم المنتج
-              _sectionLabel('اسم المنتج'),
-              TextField(
-                controller: _nameCtrl,
-                decoration: _roundedInputDecoration(),
-              ),
-
-              // 3. الوصف
-              _sectionLabel('الوصف'),
-              TextField(
-                controller: _descCtrl,
-                maxLines: 3,
-                decoration: _roundedInputDecoration(),
-              ),
-
-              // 4. أسعار البيع الثلاثة
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      children: [
-                        const Text('سعر البيع', style: TextStyle(fontSize: 14.5)),
-                        const SizedBox(height: 5),
-                        TextField(
-                          controller: _sale1Ctrl,
-                          textAlign: TextAlign.center,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          style: const TextStyle(fontSize: 16, color: Colors.black54),
-                          decoration: _roundedInputDecoration(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        const Text('سعر البيع2', style: TextStyle(fontSize: 14.5)),
-                        const SizedBox(height: 5),
-                        TextField(
-                          controller: _sale2Ctrl,
-                          textAlign: TextAlign.center,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          style: const TextStyle(fontSize: 16, color: Colors.black54),
-                          decoration: _roundedInputDecoration(),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        const Text('سعر البيع3', style: TextStyle(fontSize: 14.5)),
-                        const SizedBox(height: 5),
-                        TextField(
-                          controller: _sale3Ctrl,
-                          textAlign: TextAlign.center,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          style: const TextStyle(fontSize: 16, color: Colors.black54),
-                          decoration: _roundedInputDecoration(),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-
-              // 5. سعر الشراء-التكلفة
-              _sectionLabel('سعر الشراء-التكلفة'),
-              TextField(
-                controller: _costCtrl,
-                textAlign: TextAlign.center,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(fontSize: 16, color: Colors.black54),
-                decoration: _roundedInputDecoration(),
-              ),
-
-              // 6. الكمية
-              _sectionLabel('الكمية'),
-              TextField(
-                controller: _qtyCtrl,
-                textAlign: TextAlign.center,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(fontSize: 16, color: Colors.black54),
-                decoration: _roundedInputDecoration(),
-              ),
-
-              // 7. حد الطلب
-              _sectionLabel('حد الطلب(التنبية عند وصول المنتج للكمية)'),
-              TextField(
-                controller: _minStockCtrl,
-                textAlign: TextAlign.center,
-                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                style: const TextStyle(fontSize: 16, color: Colors.black54),
-                decoration: _roundedInputDecoration(),
-              ),
-
-              // 8. تاريخ الانتهاء
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFA7B8C8), width: 1.5),
-                ),
-                child: Row(
-                  children: [
-                    const Expanded(
-                      child: Center(
-                        child: Text(
-                          'تاريخ الانتهاء',
-                          style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                    ),
-                    Expanded(
-                      child: InkWell(
-                        onTap: _pickExpiryDate,
-                        borderRadius: BorderRadius.circular(4),
-                        child: Container(
-                          height: 40,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE0E0E0),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            _formattedExpiryDate,
-                            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w500),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // 9. الضريبة TAX
-              _sectionLabel('الضريبة TAX'),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                  width: 110,
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _selectedTax,
-                      isExpanded: true,
-                      items: _taxOptions
-                          .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                          .toList(),
-                      onChanged: (v) => setState(() => _selectedTax = v ?? '---'),
-                    ),
-                  ),
-                ),
-              ),
-
-              // 10. التصنيف
-              _sectionLabel('التصنيف'),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                  width: 160,
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<int?>(
-                      value: _selectedCategoryId,
-                      isExpanded: true,
-                      items: [
-                        const DropdownMenuItem<int?>(value: null, child: Text('---')),
-                        ..._categories.map(
-                          (c) => DropdownMenuItem<int?>(
-                            value: c['id'] as int,
-                            child: Text((c['name'] ?? '').toString()),
-                          ),
-                        ),
-                      ],
-                      onChanged: (v) => setState(() => _selectedCategoryId = v),
-                    ),
-                  ),
-                ),
-              ),
-
-              // 11. بطاقة الوحدات
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: const Color(0xFFA7B8C8), width: 1.5),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('الوحده', style: TextStyle(fontSize: 15)),
-                            SizedBox(
-                              width: 120,
-                              child: DropdownButtonHideUnderline(
-                                child: DropdownButton<String>(
-                                  value: _selectedUnit,
-                                  isExpanded: true,
-                                  items: _units
-                                      .map((u) => DropdownMenuItem(value: u, child: Text(u)))
-                                      .toList(),
-                                  onChanged: (v) => setState(() => _selectedUnit = v ?? '---'),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        IconButton(
-                          tooltip: 'إضافة وحدة جديدة',
-                          icon: const Icon(Icons.add, color: Color(0xFF7CB342), size: 30),
-                          onPressed: _addNewUnitDialog,
-                        ),
-                      ],
-                    ),
-                    const Align(
-                      alignment: Alignment.centerRight,
-                      child: Text('عبوه الوحده', style: TextStyle(fontSize: 15)),
-                    ),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _unitPackCtrl,
-                      textAlign: TextAlign.center,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      style: const TextStyle(fontSize: 16, color: Colors.black54),
-                      decoration: _roundedInputDecoration(),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('العبوة الاعلى', style: TextStyle(fontSize: 15)),
-                            SizedBox(
-                              width: 120,
-                              child: DropdownButtonHideUnderline(
-                                child: DropdownButton<String>(
-                                  value: _selectedHigherUnit,
-                                  isExpanded: true,
-                                  items: _higherUnits
-                                      .map((u) => DropdownMenuItem(value: u, child: Text(u)))
-                                      .toList(),
-                                  onChanged: (v) => setState(() => _selectedHigherUnit = v ?? '---'),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        InkWell(
-                          onTap: _showUnitHelpDialog,
-                          borderRadius: BorderRadius.circular(8),
-                          child: Container(
-                            width: 42,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFD32F2F),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: const Icon(Icons.play_arrow, color: Colors.white, size: 22),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-
-              // 12. لون المربع في قائمه العرض
-              _sectionLabel('لون المربع في قائمه العرض'),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox(
-                  width: 150,
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      value: _selectedTileColor,
-                      isExpanded: true,
-                      items: _tileColors
-                          .map(
-                            (c) => DropdownMenuItem(
-                              value: c,
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 14,
-                                    height: 14,
-                                    decoration: BoxDecoration(
-                                      color: _getColorPreview(c),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Text(c, style: const TextStyle(fontSize: 18)),
-                                ],
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) => setState(() => _selectedTileColor = v ?? 'اصفر'),
-                    ),
-                  ),
-                ),
-              ),
-
-              // 13. صوره المنتج اختياري
-              _sectionLabel('صوره المنتج اختياري'),
-              const SizedBox(height: 6),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  SizedBox(
-                    height: 44,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFE0E0E0),
-                        foregroundColor: Colors.black87,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                      ),
-                      onPressed: () => _pickProductImage(fromCamera: false),
-                      child: const Text('من الاستديو', style: TextStyle(fontSize: 14.5)),
-                    ),
-                  ),
-                  Container(
-                    width: 145,
-                    height: 155,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      border: Border.all(color: Colors.grey.shade400),
-                    ),
-                    child: _imagePath != null && File(_imagePath!).existsSync()
-                        ? Image.file(File(_imagePath!), fit: BoxFit.cover)
-                        : Center(
-                            child: Stack(
-                              alignment: Alignment.center,
-                              children: [
-                                Icon(Icons.insert_drive_file, size: 118, color: Colors.grey.shade600),
-                                Positioned(
-                                  bottom: 24,
-                                  child: Container(
-                                    width: 58,
-                                    height: 44,
-                                    color: Colors.white,
-                                    child: Icon(Icons.landscape, size: 40, color: Colors.grey.shade600),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                  ),
-                  SizedBox(
-                    height: 44,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFE0E0E0),
-                        foregroundColor: Colors.black87,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                      ),
-                      onPressed: () => _pickProductImage(fromCamera: true),
-                      child: const Text('من الكامرا', style: TextStyle(fontSize: 14.5)),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Center(
-                child: SizedBox(
-                  width: 135,
-                  height: 44,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFE0E0E0),
-                      foregroundColor: Colors.black87,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                    ),
-                    onPressed: () => setState(() => _imagePath = null),
-                    child: const Text('إلغاء الصورة', style: TextStyle(fontSize: 15)),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------------------------
-// شاشة إضافة تصنيف جديد
-// -----------------------------------------------------------------------------
-class _AddNewCategoryScreen extends StatefulWidget {
-  const _AddNewCategoryScreen();
-
-  @override
-  State<_AddNewCategoryScreen> createState() => _AddNewCategoryScreenState();
-}
-
-class _AddNewCategoryScreenState extends State<_AddNewCategoryScreen> {
-  final TextEditingController _nameCtrl = TextEditingController();
-  bool _saving = false;
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _saveCategory() async {
-    final name = _nameCtrl.text.trim();
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('يرجى إدخال اسم التصنيف أولاً')),
-      );
-      return;
-    }
-
-    setState(() => _saving = true);
-    try {
-      final db = await DatabaseHelper.instance.database;
-      final existing = await db.query(
-        'categories',
-        where: 'LOWER(TRIM(name)) = ?',
-        whereArgs: [name.toLowerCase()],
-      );
-
-      if (existing.isNotEmpty) {
-        if (!mounted) return;
-        setState(() => _saving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('هذا التصنيف مسجل مسبقاً')),
-        );
-        return;
-      }
-
-      await db.insert('categories', {'name': name});
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تم حفظ التصنيف "$name" بنجاح')),
-      );
-      Navigator.of(context).pop(true);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر حفظ التصنيف')),
-      );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF5F5F5),
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // الشريط العلوي الأسود مع زر القرص المرن (حفظ)
-              Container(
-                height: 54,
-                color: Colors.black,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    InkWell(
-                      onTap: _saving ? null : _saveCategory,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Container(
-                        width: 46,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF4B89DC),
-                          borderRadius: BorderRadius.circular(5),
-                          border: Border.all(color: const Color(0xFF2C5AA0), width: 1.2),
-                        ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                              child: const Text(
-                                'حفظ',
-                                style: TextStyle(
-                                  color: Colors.black,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 11,
-                                  height: 1.1,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Container(
-                              width: 24,
-                              height: 12,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFD6E4F0),
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'رجوع',
-                      icon: const Icon(Icons.arrow_back, color: Colors.white70, size: 22),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-              ),
-
-              // حقل إدخال اسم التصنيف
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 16, 12, 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'اسم التصنيف',
-                      textAlign: TextAlign.right,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF424242),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _nameCtrl,
-                      autofocus: true,
-                      textAlign: TextAlign.right,
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _saveCategory(),
-                      style: const TextStyle(fontSize: 17, color: Colors.black87),
-                      decoration: InputDecoration(
-                        filled: true,
-                        fillColor: Colors.white,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(2),
-                          borderSide: const BorderSide(color: Color(0xFFBDBDBD), width: 1.2),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(2),
-                          borderSide: const BorderSide(color: Color(0xFF4B89DC), width: 1.6),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------------------------
-// رسم أيقونة الصندوق الذهبي ثلاثي الأبعاد في ترويسة المخزون
-// -----------------------------------------------------------------------------
-class _IsometricBoxPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-
-    final topPaint = Paint()..color = const Color(0xFFF3CE6B);
-    final leftPaint = Paint()..color = const Color(0xFFD9A944);
-    final rightPaint = Paint()..color = const Color(0xFFE7BC57);
-    final tapePaint = Paint()..color = const Color(0xFFC49232);
-
-    final topPath = Path()
-      ..moveTo(w * 0.50, h * 0.14)
-      ..lineTo(w * 0.86, h * 0.32)
-      ..lineTo(w * 0.50, h * 0.50)
-      ..lineTo(w * 0.14, h * 0.32)
-      ..close();
-
-    final leftPath = Path()
-      ..moveTo(w * 0.14, h * 0.32)
-      ..lineTo(w * 0.50, h * 0.50)
-      ..lineTo(w * 0.50, h * 0.88)
-      ..lineTo(w * 0.14, h * 0.70)
-      ..close();
-
-    final rightPath = Path()
-      ..moveTo(w * 0.86, h * 0.32)
-      ..lineTo(w * 0.50, h * 0.50)
-      ..lineTo(w * 0.50, h * 0.88)
-      ..lineTo(w * 0.86, h * 0.70)
-      ..close();
-
-    final tapePath = Path()
-      ..moveTo(w * 0.32, h * 0.23)
-      ..lineTo(w * 0.68, h * 0.41)
-      ..lineTo(w * 0.62, h * 0.44)
-      ..lineTo(w * 0.26, h * 0.26)
-      ..close();
-
-    canvas.drawPath(topPath, topPaint);
-    canvas.drawPath(leftPath, leftPaint);
-    canvas.drawPath(rightPath, rightPaint);
-    canvas.drawPath(tapePath, tapePaint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-// =============================================================================
-// القسم (8 من 10): شاشة عرض المنتجات (التقرير وصناعة الباركود) + تعديل الأسعار
-// =============================================================================
-
-class _InventoryProductsViewScreen extends StatefulWidget {
-  final String currencySymbol;
-
-  const _InventoryProductsViewScreen({required this.currencySymbol});
-
-  @override
-  State<_InventoryProductsViewScreen> createState() => _InventoryProductsViewScreenState();
-}
-
-class _InventoryProductsViewScreenState extends State<_InventoryProductsViewScreen> {
-  DbRows _products = [];
-  DbRows _categories = [];
-  final Set<int> _selectedIds = <int>{};
-  int? _selectedCategoryId;
-  String _search = '';
-  bool _onlyLowStock = false;
-  bool _loading = true;
-
-  final TextEditingController _searchCtrl = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _loadData();
-  }
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadData() async {
-    setState(() => _loading = true);
-    final prods = await DatabaseHelper.instance.queryAllProducts();
-    final cats = await DatabaseHelper.instance.queryAllCategories();
-    if (!mounted) return;
-    setState(() {
-      _products = prods;
-      _categories = cats;
-      _selectedIds.removeWhere((id) => !prods.any((p) => p['id'] == id));
-      _loading = false;
-    });
-  }
-
-  DbRows get _filteredProducts {
-    final q = _search.trim().toLowerCase();
-    return _products.where((p) {
-      if (_selectedCategoryId != null && p['category_id'] != _selectedCategoryId) {
-        return false;
-      }
-      final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-      final minStock = (p['min_stock'] as num?)?.toDouble() ?? 2.0;
-      if (_onlyLowStock && stock > minStock) {
-        return false;
-      }
-      if (q.isEmpty) return true;
-      final name = (p['name'] ?? '').toString().toLowerCase();
-      final barcode = (p['barcode'] ?? '').toString().toLowerCase();
-      return name.contains(q) || barcode.contains(q);
-    }).toList();
-  }
-
-  Future<void> _scanBarcodeToSearch() async {
-    final code = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => const BarcodeScannerScreen(title: 'بحث عن منتج بالباركود'),
-      ),
-    );
-    if (code != null && code.isNotEmpty && mounted) {
-      _searchCtrl.text = code.trim();
-      setState(() => _search = code.trim());
-    }
-  }
-
-  // 1. زر (تقرير) - تقرير جرد المخزون وطباعته PDF أو تصديره Excel
-  Future<void> _openInventoryReportDialog() async {
-    final list = _filteredProducts;
-    double totalQty = 0.0;
-    double totalCost = 0.0;
-    double totalSale = 0.0;
-    int lowCount = 0;
-
-    for (final p in list) {
-      final qty = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-      final minStock = (p['min_stock'] as num?)?.toDouble() ?? 2.0;
-      final cost = (p['purchase_price'] as num?)?.toDouble() ?? 0.0;
-      final sale = (p['sale_price'] as num?)?.toDouble() ?? 0.0;
-      totalQty += qty;
-      totalCost += qty * cost;
-      totalSale += qty * sale;
-      if (qty <= minStock) lowCount++;
-    }
-    final expectedProfit = totalSale - totalCost;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'تقرير جرد المخزون',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _reportStatRow('عدد الأصناف:', '${list.length} صنف'),
-                _reportStatRow('إجمالي الكميات بالمخزن:', totalQty.toStringAsFixed(1)),
-                _reportStatRow(
-                  'قيمة المخزون بالتكلفة:',
-                  '${totalCost.toStringAsFixed(2)} ${widget.currencySymbol}',
-                ),
-                _reportStatRow(
-                  'القيمة البيعية المتوقعة:',
-                  '${totalSale.toStringAsFixed(2)} ${widget.currencySymbol}',
-                ),
-                _reportStatRow(
-                  'الأرباح المتوقعة:',
-                  '${expectedProfit.toStringAsFixed(2)} ${widget.currencySymbol}',
-                  valueColor: const Color(0xFF16A34A),
-                ),
-                _reportStatRow(
-                  'الأصناف الناقصة:',
-                  '$lowCount صنف',
-                  valueColor: lowCount > 0 ? const Color(0xFFDC2626) : Colors.black87,
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('إغلاق'),
-            ),
-            OutlinedButton.icon(
               onPressed: () async {
-                Navigator.of(ctx).pop();
-                await _exportProductsCsv(list);
-              },
-              icon: const Icon(Icons.table_view, size: 18),
-              label: const Text('تصدير Excel'),
-            ),
-            FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1545B5)),
-              onPressed: () async {
-                Navigator.of(ctx).pop();
-                await _printInventoryReportPdf(list, totalCost, totalSale, expectedProfit);
-              },
-              icon: const Icon(Icons.print, size: 18),
-              label: const Text('طباعة PDF'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _reportStatRow(String label, String value, {Color valueColor = Colors.black87}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 13.5, color: Colors.black54)),
-          Text(
-            value,
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: valueColor),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _exportProductsCsv(DbRows list) async {
-    await AppPermissionsService.ensureStoragePermissions();
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/inventory_report_${DateTime.now().millisecondsSinceEpoch}.csv');
-    final buf = StringBuffer('\uFEFFالمنتج,الباركود,سعر التكلفة,سعر البيع,الكمية,إجمالي التكلفة\n');
-    for (final p in list) {
-      final name = (p['name'] ?? '').toString().replaceAll(',', ' ');
-      final barcode = (p['barcode'] ?? '').toString();
-      final cost = (p['purchase_price'] as num?)?.toDouble() ?? 0.0;
-      final sale = (p['sale_price'] as num?)?.toDouble() ?? 0.0;
-      final qty = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-      buf.writeln('$name,$barcode,$cost,$sale,$qty,${(cost * qty).toStringAsFixed(2)}');
-    }
-    await file.writeAsString(buf.toString(), encoding: utf8);
-    await Share.shareXFiles([XFile(file.path)], text: 'تقرير جرد المخزون');
-  }
-
-  Future<void> _printInventoryReportPdf(
-    DbRows list,
-    double totalCost,
-    double totalSale,
-    double expectedProfit,
-  ) async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final shopName = (settings['store_name'] ?? 'نبراس SofT').toString();
-    final dateStr = DateTime.now().toString().split('.').first;
-
-    final rowsHtml = StringBuffer();
-    for (int i = 0; i < list.length; i++) {
-      final p = list[i];
-      final cost = (p['purchase_price'] as num?)?.toDouble() ?? 0.0;
-      final sale = (p['sale_price'] as num?)?.toDouble() ?? 0.0;
-      final qty = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-      rowsHtml.writeln('''
-        <tr>
-          <td>${i + 1}</td>
-          <td>${p['name'] ?? ''}</td>
-          <td>${p['barcode'] ?? '-'}</td>
-          <td>${cost.toStringAsFixed(2)}</td>
-          <td>${sale.toStringAsFixed(2)}</td>
-          <td>$qty</td>
-        </tr>
-      ''');
-    }
-
-    final html = '''
-    <!DOCTYPE html>
-    <html dir="rtl" lang="ar">
-    <head>
-      <meta charset="UTF-8">
-      <style>
-        body { font-family: sans-serif; direction: rtl; padding: 16px; }
-        h2, p { text-align: center; margin: 4px 0; }
-        table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
-        th, td { border: 1px solid #999; padding: 6px; text-align: center; }
-        th { background-color: #e5e7eb; }
-        .summary { margin-top: 14px; font-size: 13px; font-weight: bold; }
-      </style>
-    </head>
-    <body>
-      <h2>$shopName - تقرير المنتجات المتوفرة في المخزن</h2>
-      <p>التاريخ: $dateStr</p>
-      <table>
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>المنتج</th>
-            <th>الباركود</th>
-            <th>التكلفة</th>
-            <th>السعر</th>
-            <th>الكمية</th>
-          </tr>
-        </thead>
-        <tbody>
-          $rowsHtml
-        </tbody>
-      </table>
-      <div class="summary">
-        <p>عدد الأصناف: ${list.length} | إجمالي التكلفة: ${totalCost.toStringAsFixed(2)} ${widget.currencySymbol} | القيمة البيعية: ${totalSale.toStringAsFixed(2)} ${widget.currencySymbol} | الأرباح المتوقعة: ${expectedProfit.toStringAsFixed(2)} ${widget.currencySymbol}</p>
-      </div>
-    </body>
-    </html>
-    ''';
-
-    await Printing.layoutPdf(
-      onLayout: (format) => Printing.convertHtml(format: format, html: html),
-    );
-  }
-
-  // 2. زر (صناعه الباركود) - توليد وطباعة ملصقات الباركود
-  Future<void> _openBarcodeMakerDialog() async {
-    final visible = _filteredProducts;
-    if (visible.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا توجد منتجات في القائمة لصناعة الباركود')),
-      );
-      return;
-    }
-
-    DbRows targetProducts = visible.where((p) => _selectedIds.contains(p['id'])).toList();
-    int? singleSelectedId = targetProducts.isNotEmpty
-        ? targetProducts.first['id'] as int
-        : visible.first['id'] as int;
-    final copiesCtrl = TextEditingController(text: '4');
-    bool showPriceOnLabel = true;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
-            title: const Text(
-              'صناعه الباركود وطباعة الملصقات',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_selectedIds.isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE6F7D4),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        'تم تحديد ${_selectedIds.length} منتج من الجدول لطباعة ملصقاتها.',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                    )
-                  else
-                    DropdownButtonFormField<int>(
-                      value: singleSelectedId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'اختر المنتج',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: visible
-                          .map(
-                            (p) => DropdownMenuItem<int>(
-                              value: p['id'] as int,
-                              child: Text(
-                                (p['name'] ?? '').toString(),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) => setDialogState(() => singleSelectedId = v),
-                    ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: copiesCtrl,
-                    keyboardType: TextInputType.number,
-                    textAlign: TextAlign.center,
-                    decoration: const InputDecoration(
-                      labelText: 'عدد الملصقات لكل منتج',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: showPriceOnLabel,
-                    onChanged: (v) => setDialogState(() => showPriceOnLabel = v ?? true),
-                    title: const Text('إظهار السعر على ملصق الباركود', style: TextStyle(fontSize: 13.5)),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('إلغاء'),
-              ),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1545B5)),
-                onPressed: () async {
-                  final copies = (int.tryParse(copiesCtrl.text.trim()) ?? 1).clamp(1, 200);
-                  if (_selectedIds.isEmpty && singleSelectedId != null) {
-                    targetProducts = visible.where((p) => p['id'] == singleSelectedId).toList();
-                  }
-                  Navigator.of(ctx).pop();
-                  await _generateAndPrintBarcodeLabels(
-                    products: targetProducts,
-                    copiesPerProduct: copies,
-                    showPrice: showPriceOnLabel,
-                  );
-                },
-                icon: const Icon(Icons.qr_code_2),
-                label: const Text('توليد وطباعة'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  String _buildBarcodeSvgBars(String code) {
-    final seed = code.codeUnits.fold<int>(0, (a, b) => a + b);
-    final widths = [2, 4, 1, 3, 2, 1, 4, 2, 3, 1, 2, 4, 1, 3, 2, 2, 3, 1, 4, 2];
-    final buf = StringBuffer();
-    for (int i = 0; i < 28; i++) {
-      final w = widths[(i + seed) % widths.length];
-      buf.write('<span style="display:inline-block;height:36px;width:${w}px;background:#000;margin-left:2px;"></span>');
-    }
-    return buf.toString();
-  }
-
-  Future<void> _generateAndPrintBarcodeLabels({
-    required DbRows products,
-    required int copiesPerProduct,
-    required bool showPrice,
-  }) async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final storeName = (settings['store_name'] ?? 'نبراس SofT').toString();
-    final db = await DatabaseHelper.instance.database;
-
-    final labelsHtml = StringBuffer();
-    for (final prod in products) {
-      String code = (prod['barcode'] ?? '').toString().trim();
-      if (code.isEmpty) {
-        code = '200${prod['id'].toString().padLeft(6, '0')}';
-        await db.update(
-          'products',
-          {'barcode': code},
-          where: 'id = ?',
-          whereArgs: [prod['id']],
-        );
-      }
-      final name = (prod['name'] ?? '').toString();
-      final price = ((prod['sale_price'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2);
-      final bars = _buildBarcodeSvgBars(code);
-
-      for (int c = 0; c < copiesPerProduct; c++) {
-        labelsHtml.writeln('''
-          <div class="label">
-            <div class="store">$storeName</div>
-            <div class="pname">$name</div>
-            <div class="bars" dir="ltr">$bars</div>
-            <div class="code">$code</div>
-            ${showPrice ? '<div class="price">السعر: $price ${widget.currencySymbol}</div>' : ''}
-          </div>
-        ''');
-      }
-    }
-
-    await _loadData();
-
-    final html = '''
-    <!DOCTYPE html>
-    <html dir="rtl" lang="ar">
-    <head>
-      <meta charset="UTF-8">
-      <style>
-        body { font-family: sans-serif; direction: rtl; margin: 10px; }
-        .grid { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
-        .label {
-          width: 185px;
-          border: 1px dashed #666;
-          border-radius: 6px;
-          padding: 8px 6px;
-          text-align: center;
-          page-break-inside: avoid;
-        }
-        .store { font-size: 10px; color: #444; font-weight: bold; }
-        .pname { font-size: 12px; font-weight: bold; margin: 3px 0 5px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .bars { height: 38px; overflow: hidden; display: flex; justify-content: center; align-items: center; }
-        .code { font-size: 11px; letter-spacing: 1.5px; margin-top: 2px; font-family: monospace; }
-        .price { font-size: 12px; font-weight: bold; margin-top: 3px; }
-      </style>
-    </head>
-    <body>
-      <div class="grid">$labelsHtml</div>
-    </body>
-    </html>
-    ''';
-
-    await Printing.layoutPdf(
-      onLayout: (format) => Printing.convertHtml(format: format, html: html),
-    );
-  }
-
-  // 3. زر (المزيد) - قائمة التصفية والخيارات الإضافية
-  Future<void> _openMoreOptionsSheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SwitchListTile(
-                  secondary: const Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706)),
-                  title: const Text('عرض النواقص فقط', style: TextStyle(fontWeight: FontWeight.w600)),
-                  value: _onlyLowStock,
-                  onChanged: (v) {
-                    setState(() => _onlyLowStock = v);
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.category_outlined, color: Color(0xFF1545B5)),
-                  title: const Text('تصفية حسب التصنيف', style: TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text(
-                    _selectedCategoryId == null
-                        ? 'الكل'
-                        : (_categories.firstWhere(
-                                  (c) => c['id'] == _selectedCategoryId,
-                                  orElse: () => {'name': 'الكل'},
-                                )['name'] ??
-                                'الكل')
-                            .toString(),
-                  ),
-                  onTap: () async {
-                    Navigator.of(ctx).pop();
-                    await _pickCategoryFilterDialog();
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.select_all, color: Color(0xFF16A34A)),
-                  title: Text(
-                    _selectedIds.length == _filteredProducts.length && _filteredProducts.isNotEmpty
-                        ? 'إلغاء تحديد الكل'
-                        : 'تحديد جميع المنتجات المعروضة',
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                  onTap: () {
-                    final visible = _filteredProducts;
-                    setState(() {
-                      if (_selectedIds.length == visible.length && visible.isNotEmpty) {
-                        _selectedIds.clear();
-                      } else {
-                        _selectedIds
-                          ..clear()
-                          ..addAll(visible.map((p) => p['id'] as int));
-                      }
-                    });
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-                if (_selectedIds.isNotEmpty)
-                  ListTile(
-                    leading: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
-                    title: Text(
-                      'حذف المنتجات المحددة (${_selectedIds.length})',
-                      style: const TextStyle(fontWeight: FontWeight.w600, color: Color(0xFFDC2626)),
-                    ),
-                    onTap: () async {
-                      Navigator.of(ctx).pop();
-                      await _deleteSelectedProducts();
-                    },
-                  ),
-                ListTile(
-                  leading: const Icon(Icons.refresh, color: Colors.black54),
-                  title: const Text('تحديث القائمة', style: TextStyle(fontWeight: FontWeight.w600)),
-                  onTap: () async {
-                    Navigator.of(ctx).pop();
-                    await _loadData();
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _pickCategoryFilterDialog() async {
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('اختر التصنيف', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                ListTile(
-                  title: const Text('جميع التصنيفات'),
-                  trailing: _selectedCategoryId == null ? const Icon(Icons.check, color: Color(0xFF16A34A)) : null,
-                  onTap: () {
-                    setState(() => _selectedCategoryId = null);
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-                ..._categories.map((c) {
-                  final cid = c['id'] as int;
-                  return ListTile(
-                    title: Text((c['name'] ?? '').toString()),
-                    trailing: _selectedCategoryId == cid ? const Icon(Icons.check, color: Color(0xFF16A34A)) : null,
-                    onTap: () {
-                      setState(() => _selectedCategoryId = cid);
-                      Navigator.of(ctx).pop();
-                    },
-                  );
-                }),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _deleteSelectedProducts() async {
-    final count = _selectedIds.length;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          title: const Text('تأكيد الحذف'),
-          content: Text('هل تريد حذف $count منتج محدد من المخزون؟'),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: const Text('إلغاء')),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('حذف'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (confirmed != true) return;
-
-    final db = await DatabaseHelper.instance.database;
-    for (final id in _selectedIds.toList()) {
-      await db.update('products', {'is_active': 0}, where: 'id = ?', whereArgs: [id]);
-    }
-    _selectedIds.clear();
-    await _loadData();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('تم حذف $count منتج بنجاح')),
-    );
-  }
-
-  Future<void> _editProductDialog(DbRow prod) async {
-    final nameCtrl = TextEditingController(text: (prod['name'] ?? '').toString());
-    final barcodeCtrl = TextEditingController(text: (prod['barcode'] ?? '').toString());
-    final costCtrl = TextEditingController(text: ((prod['purchase_price'] as num?)?.toDouble() ?? 0.0).toString());
-    final sale1Ctrl = TextEditingController(text: ((prod['sale_price'] as num?)?.toDouble() ?? 0.0).toString());
-    final sale2Ctrl = TextEditingController(text: ((prod['wholesale_price'] as num?)?.toDouble() ?? 0.0).toString());
-    final sale3Ctrl = TextEditingController(text: ((prod['special_price'] as num?)?.toDouble() ?? 0.0).toString());
-    final stockCtrl = TextEditingController(text: ((prod['stock_quantity'] as num?)?.toDouble() ?? 0.0).toString());
-    int? catId = prod['category_id'] as int?;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
-            title: const Text('تعديل بيانات المنتج', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'اسم المنتج *', border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<int?>(
-                    value: catId,
-                    decoration: const InputDecoration(labelText: 'التصنيف', border: OutlineInputBorder()),
-                    items: [
-                      const DropdownMenuItem<int?>(value: null, child: Text('بدون تصنيف')),
-                      ..._categories.map(
-                        (c) => DropdownMenuItem<int?>(
-                          value: c['id'] as int,
-                          child: Text((c['name'] ?? '').toString()),
-                        ),
-                      ),
-                    ],
-                    onChanged: (v) => setDialogState(() => catId = v),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: barcodeCtrl,
-                    decoration: const InputDecoration(labelText: 'الباركود', border: OutlineInputBorder()),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: costCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(labelText: 'التكلفة', border: OutlineInputBorder()),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: sale1Ctrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(labelText: 'سعر البيع', border: OutlineInputBorder()),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: sale2Ctrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(labelText: 'سعر البيع 2', border: OutlineInputBorder()),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: sale3Ctrl,
-                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: const InputDecoration(labelText: 'سعر البيع 3', border: OutlineInputBorder()),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: stockCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: const InputDecoration(labelText: 'الكمية بالمخزون', border: OutlineInputBorder()),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () async {
-                  final db = await DatabaseHelper.instance.database;
-                  await db.update('products', {'is_active': 0}, where: 'id = ?', whereArgs: [prod['id']]);
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  await _loadData();
-                },
-                child: const Text('حذف', style: TextStyle(color: Color(0xFFDC2626))),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('إلغاء'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  final name = nameCtrl.text.trim();
-                  if (name.isEmpty) return;
-                  final db = await DatabaseHelper.instance.database;
-                  await db.update(
-                    'products',
-                    {
-                      'name': name,
-                      'category_id': catId,
-                      'barcode': barcodeCtrl.text.trim().isEmpty ? null : barcodeCtrl.text.trim(),
-                      'purchase_price': double.tryParse(costCtrl.text.trim()) ?? 0.0,
-                      'sale_price': double.tryParse(sale1Ctrl.text.trim()) ?? 0.0,
-                      'wholesale_price': double.tryParse(sale2Ctrl.text.trim()) ?? 0.0,
-                      'special_price': double.tryParse(sale3Ctrl.text.trim()) ?? 0.0,
-                      'stock_quantity': double.tryParse(stockCtrl.text.trim()) ?? 0.0,
-                    },
-                    where: 'id = ?',
-                    whereArgs: [prod['id']],
-                  );
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  await _loadData();
-                },
-                child: const Text('حفظ التعديل'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildGrayActionButton(String label, VoidCallback onTap) {
-    return Expanded(
-      child: SizedBox(
-        height: 42,
-        child: ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFFDCDCDC),
-            foregroundColor: const Color(0xFF262626),
-            elevation: 0,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-          ),
-          onPressed: onTap,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w500),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final list = _filteredProducts;
-    final allSelected = list.isNotEmpty && _selectedIds.length == list.length;
-
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: Colors.white,
-        body: SafeArea(
-          child: Column(
-            children: [
-              // 1. العنوان العلوي: المنتجات المتوفرة في المخزن
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 10, 8, 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      tooltip: 'رجوع',
-                      icon: const Icon(Icons.arrow_forward_ios, color: Colors.black54, size: 19),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                    const Expanded(
-                      child: Text(
-                        'المنتجات المتوفرة في المخزن',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF262626),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 40),
-                  ],
-                ),
-              ),
-
-              // 2. شريط البحث + زر قارئ الباركود
-              Container(
-                margin: const EdgeInsets.symmetric(horizontal: 4),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  border: Border.all(color: Colors.grey.shade300, width: 1),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: SizedBox(
-                        height: 38,
-                        child: TextField(
-                          controller: _searchCtrl,
-                          onChanged: (v) => setState(() => _search = v),
-                          textAlign: TextAlign.right,
-                          style: const TextStyle(fontSize: 15),
-                          decoration: InputDecoration(
-                            hintText: 'بحث',
-                            hintStyle: TextStyle(color: Colors.grey.shade500, fontSize: 16),
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            suffixIcon: _search.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.close, size: 17),
-                                    onPressed: () {
-                                      _searchCtrl.clear();
-                                      setState(() => _search = '');
-                                    },
-                                  )
-                                : null,
-                            enabledBorder: const UnderlineInputBorder(
-                              borderSide: BorderSide(color: Colors.black45, width: 1.1),
-                            ),
-                            focusedBorder: const UnderlineInputBorder(
-                              borderSide: BorderSide(color: Color(0xFF1545B5), width: 1.8),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    InkWell(
-                      onTap: _scanBarcodeToSearch,
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 52,
-                        height: 36,
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF3F4F6),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.black54, width: 1.4),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            Container(width: 2.5, color: Colors.black87),
-                            Container(width: 1.5, color: Colors.black87),
-                            Container(width: 3, color: Colors.black87),
-                            Container(width: 1.5, color: Colors.black87),
-                            Container(width: 2.5, color: Colors.black87),
-                            Container(width: 1.5, color: Colors.black87),
-                            Container(width: 2.5, color: Colors.black87),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // 3. الأزرار الثلاثة: تقرير | صناعه الباركود | المزيد
-              Padding(
-                padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
-                child: Row(
-                  children: [
-                    _buildGrayActionButton('تقرير', _openInventoryReportDialog),
-                    const SizedBox(width: 6),
-                    _buildGrayActionButton('صناعه الباركود', _openBarcodeMakerDialog),
-                    const SizedBox(width: 6),
-                    _buildGrayActionButton('المزيد', _openMoreOptionsSheet),
-                  ],
-                ),
-              ),
-
-              // 4. رأس الجدول: [ ] المنتج | السعر | الكمية
-              Container(
-                color: const Color(0xFFE5E7EB),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      flex: 5,
-                      child: Row(
-                        children: [
-                          SizedBox(
-                            width: 30,
-                            height: 30,
-                            child: Checkbox(
-                              value: allSelected,
-                              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              onChanged: (val) {
-                                setState(() {
-                                  if (val == true) {
-                                    _selectedIds
-                                      ..clear()
-                                      ..addAll(list.map((p) => p['id'] as int));
-                                  } else {
-                                    _selectedIds.clear();
-                                  }
-                                });
-                              },
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Text(
-                            'المنتج',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: Color(0xFF262626),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Expanded(
-                      flex: 2,
-                      child: Text(
-                        'السعر',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF262626),
-                        ),
-                      ),
-                    ),
-                    const Expanded(
-                      flex: 2,
-                      child: Text(
-                        'الكمية',
-                        textAlign: TextAlign.left,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF262626),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              // 5. قائمة المنتجات المتوفرة في المخزن
-              Expanded(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : list.isEmpty
-                        ? const SizedBox.expand()
-                        : ListView.separated(
-                            itemCount: list.length,
-                            separatorBuilder: (_, __) => Divider(height: 1, color: Colors.grey.shade300),
-                            itemBuilder: (ctx, idx) {
-                              final prod = list[idx];
-                              final int pid = prod['id'] as int;
-                              final bool checked = _selectedIds.contains(pid);
-                              final double salePrice = (prod['sale_price'] as num?)?.toDouble() ?? 0.0;
-                              final double qty = (prod['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-                              final double minStock = (prod['min_stock'] as num?)?.toDouble() ?? 2.0;
-                              final bool isLow = qty <= minStock;
-
-                              return InkWell(
-                                onTap: () => _editProductDialog(prod),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        flex: 5,
-                                        child: Row(
-                                          children: [
-                                            SizedBox(
-                                              width: 30,
-                                              height: 30,
-                                              child: Checkbox(
-                                                value: checked,
-                                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                                onChanged: (v) {
-                                                  setState(() {
-                                                    if (v == true) {
-                                                      _selectedIds.add(pid);
-                                                    } else {
-                                                      _selectedIds.remove(pid);
-                                                    }
-                                                  });
-                                                },
-                                              ),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Expanded(
-                                              child: Text(
-                                                (prod['name'] ?? '').toString(),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontSize: 14.5,
-                                                  fontWeight: FontWeight.w500,
-                                                  color: Colors.black87,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      Expanded(
-                                        flex: 2,
-                                        child: Text(
-                                          salePrice.toStringAsFixed(2),
-                                          textAlign: TextAlign.center,
-                                          style: const TextStyle(fontSize: 14, color: Colors.black87),
-                                        ),
-                                      ),
-                                      Expanded(
-                                        flex: 2,
-                                        child: Text(
-                                          qty.toString(),
-                                          textAlign: TextAlign.left,
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.bold,
-                                            color: isLow ? const Color(0xFFDC2626) : Colors.black87,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------------------------
-// شاشة تعديل اسعار المنتجات
-// -----------------------------------------------------------------------------
-class _BulkPriceEditScreen extends StatefulWidget {
-  final String currencySymbol;
-
-  const _BulkPriceEditScreen({required this.currencySymbol});
-
-  @override
-  State<_BulkPriceEditScreen> createState() => _BulkPriceEditScreenState();
-}
-
-class _BulkPriceEditScreenState extends State<_BulkPriceEditScreen> {
-  DbRows _products = [];
-  DbRows _categories = [];
-
-  String _effectType = 'increase';
-  String _priceTarget = 'sale';
-  bool _editSale1 = true;
-  bool _editSale2 = true;
-  bool _editSale3 = true;
-  int? _selectedCategoryId;
-  String _methodType = 'amount';
-
-  final TextEditingController _amountCtrl = TextEditingController();
-  bool _applying = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadData();
-  }
-
-  @override
-  void dispose() {
-    _amountCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadData() async {
-    final prods = await DatabaseHelper.instance.queryAllProducts();
-    final cats = await DatabaseHelper.instance.queryAllCategories();
-    if (!mounted) return;
-    setState(() {
-      _products = prods;
-      _categories = cats;
-    });
-  }
-
-  String get _inputLabel {
-    switch (_methodType) {
-      case 'percent':
-        return 'النسبة %';
-      case 'exchange':
-        return 'سعر الصرف';
-      default:
-        return 'المبلغ';
-    }
-  }
-
-  double _calculateNewPrice(double current, double val) {
-    double result = current;
-    if (_methodType == 'amount') {
-      result = _effectType == 'increase' ? (current + val) : (current - val);
-    } else if (_methodType == 'percent') {
-      final factor = val / 100.0;
-      result = _effectType == 'increase'
-          ? (current * (1.0 + factor))
-          : (current * (1.0 - factor));
-    } else if (_methodType == 'exchange') {
-      if (_effectType == 'increase') {
-        result = current * val;
-      } else {
-        result = val > 0 ? (current / val) : current;
-      }
-    }
-    if (result < 0) result = 0.0;
-    return double.parse(result.toStringAsFixed(2));
-  }
-
-  Future<void> _onApplyPressed() async {
-    final rawVal = _amountCtrl.text.trim();
-    final val = double.tryParse(rawVal) ?? 0.0;
-    if (val <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('يرجى إدخال $_inputLabel أكبر من الصفر')),
-      );
-      return;
-    }
-
-    if (_priceTarget == 'sale' && !_editSale1 && !_editSale2 && !_editSale3) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('يرجى تحديد سعر بيع واحد على الأقل (سعر بيع 1 أو 2 أو 3)')),
-      );
-      return;
-    }
-
-    final targetProducts = _products.where((p) {
-      if (_selectedCategoryId == null) return true;
-      return p['category_id'] == _selectedCategoryId;
-    }).toList();
-
-    if (targetProducts.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('لا توجد منتجات ضمن التصنيف المحدد')),
-      );
-      return;
-    }
-
-    final effectLabel = _effectType == 'increase' ? 'بالزيادة' : 'بالنقصان';
-    final methodLabel = _methodType == 'amount'
-        ? 'مبلغ $val ${widget.currencySymbol}'
-        : (_methodType == 'percent' ? 'نسبة $val%' : 'سعر صرف $val');
-
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'تأكيد تعديل الاسعار',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-          ),
-          content: Text(
-            'سيتم تعديل أسعار ${targetProducts.length} منتج ($effectLabel) باستخدام ($methodLabel).\n\nهل تريد المتابعة؟',
-            style: const TextStyle(fontSize: 15, height: 1.5),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF7CB342)),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('تأكيد التعديل'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    setState(() => _applying = true);
-    try {
-      final db = await DatabaseHelper.instance.database;
-      await db.transaction((txn) async {
-        for (final prod in targetProducts) {
-          final DbRow updates = {};
-          if (_priceTarget == 'purchase') {
-            final curCost = (prod['purchase_price'] as num?)?.toDouble() ?? 0.0;
-            updates['purchase_price'] = _calculateNewPrice(curCost, val);
-          } else {
-            if (_editSale1) {
-              final curS1 = (prod['sale_price'] as num?)?.toDouble() ?? 0.0;
-              updates['sale_price'] = _calculateNewPrice(curS1, val);
-            }
-            if (_editSale2) {
-              final curS2 = (prod['wholesale_price'] as num?)?.toDouble() ?? 0.0;
-              updates['wholesale_price'] = _calculateNewPrice(curS2, val);
-            }
-            if (_editSale3) {
-              final curS3 = (prod['special_price'] as num?)?.toDouble() ?? 0.0;
-              updates['special_price'] = _calculateNewPrice(curS3, val);
-            }
-          }
-
-          if (updates.isNotEmpty) {
-            await txn.update(
-              'products',
-              updates,
-              where: 'id = ?',
-              whereArgs: [prod['id']],
-            );
-          }
-        }
-      });
-
-      _amountCtrl.clear();
-      await _loadData();
-      if (!mounted) return;
-      setState(() => _applying = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تم تعديل أسعار ${targetProducts.length} منتج بنجاح')),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _applying = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('حدث خطأ أثناء تحديث الأسعار')),
-      );
-    }
-  }
-
-  Widget _buildCustomRadioOption({
-    required String label,
-    required bool selected,
-    required Color labelColor,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: Colors.white,
-                border: Border.all(color: const Color(0xFF8E8E93), width: 1.6),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x14000000),
-                    blurRadius: 2,
-                    offset: Offset(0, 1),
-                  ),
-                ],
-              ),
-              child: Center(
-                child: Container(
-                  width: 11,
-                  height: 11,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: selected ? const Color(0xFF8BC34A) : const Color(0xFFD1D5DB),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 16.5,
-                fontWeight: FontWeight.w500,
-                color: labelColor,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSalePriceCheckbox({
-    required String label,
-    required bool value,
-    required bool enabled,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return InkWell(
-      onTap: enabled ? () => onChanged(!value) : null,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 20,
-            height: 20,
-            decoration: BoxDecoration(
-              color: !enabled
-                  ? const Color(0xFFE0E0E0)
-                  : (value ? const Color(0xFFEC407A) : Colors.white),
-              borderRadius: BorderRadius.circular(3),
-              border: Border.all(
-                color: !enabled
-                    ? const Color(0xFFBDBDBD)
-                    : (value ? const Color(0xFFEC407A) : Colors.black54),
-                width: 1.4,
-              ),
-            ),
-            child: value
-                ? const Icon(Icons.check, size: 15, color: Colors.white)
-                : null,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w500,
-              color: enabled ? Colors.black87 : Colors.black38,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sectionHeading(String title) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 10, bottom: 4, right: 4),
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: Text(
-          title,
-          style: const TextStyle(
-            fontSize: 16.5,
-            fontWeight: FontWeight.w500,
-            color: Color(0xFF262626),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _grayOptionStrip({required Widget child}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-      decoration: const BoxDecoration(
-        color: Color(0xFFEBEBEB),
-        border: Border(
-          bottom: BorderSide(color: Color(0xFF9E9E9E), width: 1.1),
-        ),
-      ),
-      child: child,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isSaleSelected = _priceTarget == 'sale';
-
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF5F5F5),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // 1. الترويسة العلوية: أيقونة التبديل + عنوان "تعديل اسعار المنتجات"
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 12, 14, 10),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.swap_horiz_rounded,
-                      size: 30,
-                      color: Color(0xFF424242),
-                    ),
-                    const Expanded(
-                      child: Text(
-                        'تعديل اسعار المنتجات',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 21,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF1F2937),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'رجوع',
-                      icon: const Icon(Icons.arrow_forward_ios, color: Colors.black45, size: 20),
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                  ],
-                ),
-              ),
-
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // 2. تاثير على الاسعار (بالزيادة | بالنقصان)
-                      _sectionHeading('تاثير على الاسعار'),
-                      _grayOptionStrip(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            _buildCustomRadioOption(
-                              label: 'بالزيادة',
-                              selected: _effectType == 'increase',
-                              labelColor: const Color(0xFF7CB342),
-                              onTap: () => setState(() => _effectType = 'increase'),
-                            ),
-                            _buildCustomRadioOption(
-                              label: 'بالنقصان',
-                              selected: _effectType == 'decrease',
-                              labelColor: const Color(0xFFD32F2F),
-                              onTap: () => setState(() => _effectType = 'decrease'),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // 3. تعديل سعر (البيع | الشراء)
-                      _sectionHeading('تعديل سعر'),
-                      _grayOptionStrip(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            _buildCustomRadioOption(
-                              label: 'البيع',
-                              selected: _priceTarget == 'sale',
-                              labelColor: const Color(0xFF7CB342),
-                              onTap: () => setState(() => _priceTarget = 'sale'),
-                            ),
-                            _buildCustomRadioOption(
-                              label: 'الشراء',
-                              selected: _priceTarget == 'purchase',
-                              labelColor: const Color(0xFFD32F2F),
-                              onTap: () => setState(() => _priceTarget = 'purchase'),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // بطاقة تحديد أسعار البيع (سعر بيع 1 | سعر بيع 2 | سعر بيع 3)
-                      const SizedBox(height: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFFE0E0E0)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
-                          children: [
-                            _buildSalePriceCheckbox(
-                              label: 'سعر بيع 1',
-                              value: _editSale1,
-                              enabled: isSaleSelected,
-                              onChanged: (v) => setState(() => _editSale1 = v),
-                            ),
-                            _buildSalePriceCheckbox(
-                              label: 'سعر بيع 2',
-                              value: _editSale2,
-                              enabled: isSaleSelected,
-                              onChanged: (v) => setState(() => _editSale2 = v),
-                            ),
-                            _buildSalePriceCheckbox(
-                              label: 'سعر بيع 3',
-                              value: _editSale3,
-                              enabled: isSaleSelected,
-                              onChanged: (v) => setState(() => _editSale3 = v),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // 4. تعديل حسب التصنيف
-                      _sectionHeading('تعديل حسب التصنيف'),
-                      const Padding(
-                        padding: EdgeInsets.only(bottom: 4, right: 6),
-                        child: Align(
-                          alignment: Alignment.centerRight,
-                          child: Text(
-                            'التصنيف',
-                            style: TextStyle(fontSize: 13.5, color: Color(0xFF424242)),
-                          ),
-                        ),
-                      ),
-                      _grayOptionStrip(
-                        child: DropdownButtonHideUnderline(
-                          child: DropdownButton<int?>(
-                            value: _selectedCategoryId,
-                            isExpanded: true,
-                            isDense: true,
-                            icon: const Icon(Icons.arrow_drop_down, color: Colors.black54),
-                            items: [
-                              const DropdownMenuItem<int?>(
-                                value: null,
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: Text(
-                                    'الكل',
-                                    style: TextStyle(fontSize: 18, color: Colors.black87),
-                                  ),
-                                ),
-                              ),
-                              ..._categories.map(
-                                (c) => DropdownMenuItem<int?>(
-                                  value: c['id'] as int,
-                                  child: Align(
-                                    alignment: Alignment.centerRight,
-                                    child: Text(
-                                      (c['name'] ?? '').toString(),
-                                      style: const TextStyle(fontSize: 17, color: Colors.black87),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                            onChanged: (v) => setState(() => _selectedCategoryId = v),
-                          ),
-                        ),
-                      ),
-
-                      // 5. الطريقه (مبلغ | نسبه% | سعر صرف)
-                      _sectionHeading('الطريقه'),
-                      _grayOptionStrip(
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            _buildCustomRadioOption(
-                              label: 'مبلغ',
-                              selected: _methodType == 'amount',
-                              labelColor: Colors.black87,
-                              onTap: () => setState(() => _methodType = 'amount'),
-                            ),
-                            _buildCustomRadioOption(
-                              label: 'نسبه%',
-                              selected: _methodType == 'percent',
-                              labelColor: Colors.black87,
-                              onTap: () => setState(() => _methodType = 'percent'),
-                            ),
-                            _buildCustomRadioOption(
-                              label: 'سعر صرف',
-                              selected: _methodType == 'exchange',
-                              labelColor: Colors.black87,
-                              onTap: () => setState(() => _methodType = 'exchange'),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // 6. حقل إدخال المبلغ / النسبة / سعر الصرف
-                      const SizedBox(height: 18),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 90,
-                              child: Text(
-                                _inputLabel,
-                                textAlign: TextAlign.right,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF1F2937),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: TextField(
-                                controller: _amountCtrl,
-                                textAlign: TextAlign.center,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                style: const TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFFD32F2F),
-                                ),
-                                decoration: InputDecoration(
-                                  hintText: '0',
-                                  hintStyle: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    color: Color(0xFFD32F2F),
-                                  ),
-                                  filled: true,
-                                  fillColor: const Color(0xFFE6EE9C),
-                                  isDense: true,
-                                  contentPadding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: const BorderSide(color: Color(0xFF9E9E9E), width: 1.1),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                    borderSide: const BorderSide(color: Color(0xFF7CB342), width: 1.8),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // 7. زر (تعديل الاسعار) في أسفل الشاشة
-              Padding(
-                padding: const EdgeInsets.fromLTRB(32, 8, 32, 18),
-                child: SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFD6D6D6),
-                      foregroundColor: const Color(0xFF262626),
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                    ),
-                    onPressed: _applying ? null : _onApplyPressed,
-                    child: Text(
-                      _applying ? 'جاري التعديل...' : 'تعديل الاسعار',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-// =============================================================================
-// القسم (9 من 10): شاشة العملاء والموردين (ContactsScreen) + الصندوق (CashboxScreen)
-// =============================================================================
-
-class ContactsScreen extends StatefulWidget {
-  const ContactsScreen({super.key});
-
-  @override
-  State<ContactsScreen> createState() => _ContactsScreenState();
-}
-
-class _ContactsScreenState extends State<ContactsScreen>
-    with SingleTickerProviderStateMixin {
-  late final TabController _tabController;
-  DbRows _allContacts = [];
-  String _currencySymbol = 'ريال';
-  String _search = '';
-  bool _onlyWithBalance = false;
-  bool _loading = true;
-
-  final TextEditingController _searchCtrl = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _tabController = TabController(length: 2, vsync: this);
-    _tabController.addListener(() {
-      if (!_tabController.indexIsChanging && mounted) {
-        setState(() {});
-      }
-    });
-    _loadData();
-  }
-
-  @override
-  void dispose() {
-    _tabController.dispose();
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  String get _currentType => _tabController.index == 0 ? 'customer' : 'supplier';
-
-  Future<void> _loadData() async {
-    setState(() => _loading = true);
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final contacts = await DatabaseHelper.instance.queryContacts();
-    if (!mounted) return;
-    setState(() {
-      _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
-      _allContacts = contacts;
-      _loading = false;
-    });
-  }
-
-  DbRows get _filteredContacts {
-    final q = _search.trim().toLowerCase();
-    final targetType = _currentType;
-    return _allContacts.where((c) {
-      if ((c['type'] ?? 'customer').toString() != targetType) return false;
-      final bal = (c['balance'] as num?)?.toDouble() ?? 0.0;
-      if (_onlyWithBalance && bal <= 0) return false;
-      if (q.isEmpty) return true;
-      final name = (c['name'] ?? '').toString().toLowerCase();
-      final phone = (c['phone'] ?? '').toString().toLowerCase();
-      final address = (c['address'] ?? '').toString().toLowerCase();
-      return name.contains(q) || phone.contains(q) || address.contains(q);
-    }).toList();
-  }
-
-  double _totalDebtForType(String type) {
-    double sum = 0.0;
-    for (final c in _allContacts) {
-      if ((c['type'] ?? '').toString() == type) {
-        final bal = (c['balance'] as num?)?.toDouble() ?? 0.0;
-        if (bal > 0) sum += bal;
-      }
-    }
-    return sum;
-  }
-
-  Future<void> _showAddOrEditContactDialog({DbRow? existing}) async {
-    final isEdit = existing != null;
-    final isCustomer = _currentType == 'customer';
-    final nameCtrl = TextEditingController(
-      text: isEdit ? (existing['name'] ?? '').toString() : '',
-    );
-    final phoneCtrl = TextEditingController(
-      text: isEdit ? (existing['phone'] ?? '').toString() : '',
-    );
-    final addressCtrl = TextEditingController(
-      text: isEdit ? (existing['address'] ?? '').toString() : '',
-    );
-    final balanceCtrl = TextEditingController(
-      text: isEdit
-          ? ((existing['balance'] as num?)?.toDouble() ?? 0.0).toString()
-          : '0',
-    );
-    final notesCtrl = TextEditingController(
-      text: isEdit ? (existing['notes'] ?? '').toString() : '',
-    );
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: Text(
-            isEdit
-                ? (isCustomer ? 'تعديل بيانات العميل' : 'تعديل بيانات المورد')
-                : (isCustomer ? 'إضافة عميل جديد' : 'إضافة مورد جديد'),
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  autofocus: !isEdit,
-                  decoration: InputDecoration(
-                    labelText: isCustomer ? 'اسم العميل *' : 'اسم المورد *',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: phoneCtrl,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'رقم الهاتف',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: addressCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'العنوان',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: balanceCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
-                  decoration: InputDecoration(
-                    labelText: isCustomer
-                        ? 'الرصيد الافتتاحي / الدين عليه ($_currencySymbol)'
-                        : 'الرصيد الافتتاحي / المستحق له ($_currencySymbol)',
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: notesCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'ملاحظات (اختياري)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1545B5)),
-              onPressed: () async {
-                final name = nameCtrl.text.trim();
-                if (name.isEmpty) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(content: Text('يرجى إدخال الاسم أولاً')),
-                  );
-                  return;
-                }
-                final bal = double.tryParse(balanceCtrl.text.trim()) ?? 0.0;
-                if (isEdit) {
-                  final db = await DatabaseHelper.instance.database;
-                  await db.update(
-                    'contacts',
-                    {
-                      'name': name,
-                      'phone': phoneCtrl.text.trim(),
-                      'address': addressCtrl.text.trim(),
-                      'balance': bal,
-                      'notes': notesCtrl.text.trim(),
-                    },
-                    where: 'id = ?',
-                    whereArgs: [existing['id']],
-                  );
-                } else {
-                  await DatabaseHelper.instance.insertContact({
-                    'name': name,
-                    'phone': phoneCtrl.text.trim(),
-                    'address': addressCtrl.text.trim(),
-                    'type': _currentType,
-                    'balance': bal,
-                    'notes': notesCtrl.text.trim(),
-                  });
-                }
+                final name = ctrl.text.trim();
+                if (name.isEmpty) return;
+                final db = await DatabaseHelper.instance.database;
+                await db.insert('categories', {'name': name});
                 if (ctx.mounted) Navigator.of(ctx).pop();
-                await _loadData();
+                await _loadInventory();
               },
               child: const Text('حفظ'),
             ),
@@ -7989,18 +4012,32 @@ class _ContactsScreenState extends State<ContactsScreen>
     );
   }
 
-  Future<void> _showPaymentVoucherDialog(DbRow contact) async {
-    final int cid = contact['id'] as int;
-    final String cName = (contact['name'] ?? '').toString();
-    final String cType = (contact['type'] ?? 'customer').toString();
-    final bool isCustomer = cType == 'customer';
-    final double currentBal = (contact['balance'] as num?)?.toDouble() ?? 0.0;
-
-    final amountCtrl = TextEditingController(
-      text: currentBal > 0 ? currentBal.toStringAsFixed(2) : '',
+  Future<void> _openProductFormDialog({DbRow? existing}) async {
+    final isEdit = existing != null;
+    final nameCtrl = TextEditingController(text: (existing?['name'] ?? '').toString());
+    final barcodeCtrl = TextEditingController(text: (existing?['barcode'] ?? '').toString());
+    final buyCtrl = TextEditingController(
+      text: ((existing?['purchase_price'] as num?)?.toDouble() ?? 0.0).toString(),
     );
-    final notesCtrl = TextEditingController();
-    bool printVoucherAfter = true;
+    final saleCtrl = TextEditingController(
+      text: ((existing?['sale_price'] as num?)?.toDouble() ?? 0.0).toString(),
+    );
+    final wholesaleCtrl = TextEditingController(
+      text: ((existing?['wholesale_price'] as num?)?.toDouble() ?? 0.0).toString(),
+    );
+    final specialCtrl = TextEditingController(
+      text: ((existing?['special_price'] as num?)?.toDouble() ?? 0.0).toString(),
+    );
+    final qtyCtrl = TextEditingController(
+      text: ((existing?['stock_quantity'] as num?)?.toDouble() ?? 0.0).toString(),
+    );
+    final minStockCtrl = TextEditingController(
+      text: ((existing?['min_stock'] as num?)?.toDouble() ?? 2.0).toString(),
+    );
+
+    int? selectedCatId = existing?['category_id'] as int? ??
+        (_categories.isNotEmpty ? _categories.first['id'] as int? : null);
+    final isMobilePlatform = Platform.isAndroid || Platform.isIOS;
 
     await showDialog<void>(
       context: context,
@@ -8011,65 +4048,626 @@ class _ContactsScreenState extends State<ContactsScreen>
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.white,
             title: Text(
-              isCustomer ? 'سند قبض من عميل' : 'سند صرف لمورد',
+              isEdit ? 'تعديل بيانات الصنف' : 'إضافة صنف جديد للمخزون',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
             ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF3F4F6),
-                      borderRadius: BorderRadius.circular(8),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'اسم الصنف *',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'الاسم: $cName',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
+                    const SizedBox(height: 10),
+                    if (_categories.isNotEmpty) ...[
+                      DropdownButtonFormField<int>(
+                        value: _categories.any((c) => c['id'] == selectedCatId)
+                            ? selectedCatId
+                            : _categories.first['id'] as int?,
+                        decoration: const InputDecoration(
+                          labelText: 'التصنيف',
+                          border: OutlineInputBorder(),
+                          isDense: true,
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'الرصيد الحالي: ${currentBal.toStringAsFixed(2)} $_currencySymbol',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13.5,
-                            color: currentBal > 0 ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
+                        items: _categories
+                            .map((c) => DropdownMenuItem<int>(
+                                  value: c['id'] as int,
+                                  child: Text((c['name'] ?? '').toString()),
+                                ))
+                            .toList(),
+                        onChanged: (v) => setDialogState(() => selectedCatId = v),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: barcodeCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'الباركود (اختياري)',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton.outlined(
+                          tooltip: 'توليد باركود تلقائي',
+                          icon: const Icon(Icons.auto_awesome, size: 20),
+                          onPressed: () {
+                            final gen = '629${DateTime.now().millisecondsSinceEpoch % 1000000000}';
+                            barcodeCtrl.text = gen;
+                          },
+                        ),
+                        if (isMobilePlatform) ...[
+                          const SizedBox(width: 4),
+                          IconButton.filled(
+                            tooltip: 'مسح بالكاميرا',
+                            icon: const Icon(Icons.qr_code_scanner, size: 20),
+                            onPressed: () async {
+                              final code = await Navigator.of(context).push<String>(
+                                MaterialPageRoute(
+                                  builder: (_) => const BarcodeScannerScreen(title: 'مسح باركود الصنف'),
+                                ),
+                              );
+                              if (code != null && code.trim().isNotEmpty) {
+                                barcodeCtrl.text = code.trim();
+                              }
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: buyCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'سعر الشراء (التكلفة)',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: saleCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'سعر البيع (قطاعي) *',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
                           ),
                         ),
                       ],
                     ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: wholesaleCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'سعر الجملة (2)',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: specialCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'سعر خاص (3)',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: qtyCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'الكمية الحالية',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: minStockCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            decoration: const InputDecoration(
+                              labelText: 'حد التنبيه للنواقص',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              if (isEdit)
+                TextButton(
+                  onPressed: () async {
+                    final db = await DatabaseHelper.instance.database;
+                    await db.update(
+                      'products',
+                      {'is_active': 0},
+                      where: 'id = ?',
+                      whereArgs: [existing['id']],
+                    );
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    await _loadInventory();
+                  },
+                  child: const Text('حذف الصنف', style: TextStyle(color: Color(0xFFDC2626))),
+                ),
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('إلغاء'),
+              ),
+              FilledButton.icon(
+                onPressed: () async {
+                  final pName = nameCtrl.text.trim();
+                  if (pName.isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(content: Text('يرجى إدخال اسم الصنف')),
+                    );
+                    return;
+                  }
+                  final data = <String, Object?>{
+                    'name': pName,
+                    'category_id': selectedCatId,
+                    'barcode': barcodeCtrl.text.trim(),
+                    'purchase_price': double.tryParse(buyCtrl.text.trim()) ?? 0.0,
+                    'sale_price': double.tryParse(saleCtrl.text.trim()) ?? 0.0,
+                    'wholesale_price': double.tryParse(wholesaleCtrl.text.trim()) ?? 0.0,
+                    'special_price': double.tryParse(specialCtrl.text.trim()) ?? 0.0,
+                    'stock_quantity': double.tryParse(qtyCtrl.text.trim()) ?? 0.0,
+                    'min_stock': double.tryParse(minStockCtrl.text.trim()) ?? 2.0,
+                    'is_active': 1,
+                  };
+                  if (isEdit) {
+                    final db = await DatabaseHelper.instance.database;
+                    await db.update(
+                      'products',
+                      data,
+                      where: 'id = ?',
+                      whereArgs: [existing['id']],
+                    );
+                  } else {
+                    await DatabaseHelper.instance.insertProduct(data);
+                  }
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  await _loadInventory();
+                },
+                icon: const Icon(Icons.save_outlined),
+                label: Text(isEdit ? 'حفظ التعديلات' : 'إضافة الصنف'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _exportInventoryCsv() async {
+    final rows = _products.map((p) {
+      return [
+        (p['name'] ?? '').toString(),
+        (p['barcode'] ?? '').toString(),
+        ((p['purchase_price'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((p['sale_price'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+        ((p['stock_quantity'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
+      ];
+    }).toList();
+
+    final file = await CsvExportService.writeCsvAndShare(
+      fileNamePrefix: 'nebras_inventory',
+      headers: ['اسم الصنف', 'الباركود', 'سعر الشراء', 'سعر البيع', 'الكمية'],
+      rows: rows,
+      shareSubject: 'جرد المخزون - Nebras SofT Pos',
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم تصدير جرد المخزون: ${file.path}')),
+      );
+    }
+  }
+
+  DbRows get _filteredProducts {
+    final q = _searchQuery.trim().toLowerCase();
+    return _products.where((p) {
+      if (_onlyLowStock) {
+        final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+        final minStock = (p['min_stock'] as num?)?.toDouble() ?? 2.0;
+        if (stock > minStock) return false;
+      }
+      if (q.isEmpty) return true;
+      final name = (p['name'] ?? '').toString().toLowerCase();
+      final barcode = (p['barcode'] ?? '').toString().toLowerCase();
+      return name.contains(q) || barcode.contains(q);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _filteredProducts;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF3F4F6),
+        appBar: AppBar(
+          title: const Text('إدارة المخزون والأصناف', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5)),
+          actions: [
+            IconButton(
+              tooltip: 'إضافة تصنيف جديد',
+              icon: const Icon(Icons.category_outlined),
+              onPressed: _addCategoryDialog,
+            ),
+            IconButton(
+              tooltip: 'تصدير الجرد CSV',
+              icon: const Icon(Icons.download_outlined),
+              onPressed: _exportInventoryCsv,
+            ),
+          ],
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: const Color(0xFF1545B5),
+          foregroundColor: Colors.white,
+          onPressed: () => _openProductFormDialog(),
+          icon: const Icon(Icons.add),
+          label: const Text('إضافة صنف'),
+        ),
+        body: Column(
+          children: [
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _searchCtrl,
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      decoration: InputDecoration(
+                        hintText: 'ابحث باسم الصنف أو الباركود...',
+                        prefixIcon: const Icon(Icons.search),
+                        isDense: true,
+                        filled: true,
+                        fillColor: const Color(0xFFF3F4F6),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(width: 8),
+                  FilterChip(
+                    label: const Text('النواقص فقط'),
+                    selected: _onlyLowStock,
+                    onSelected: (v) => setState(() => _onlyLowStock = v),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : items.isEmpty
+                      ? const Center(child: Text('لا توجد أصناف مطابقة للبحث'))
+                      : ListView.separated(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
+                          itemCount: items.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (_, idx) {
+                            final prod = items[idx];
+                            final stock = (prod['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+                            final minStock = (prod['min_stock'] as num?)?.toDouble() ?? 2.0;
+                            final buyPrice = (prod['purchase_price'] as num?)?.toDouble() ?? 0.0;
+                            final salePrice = (prod['sale_price'] as num?)?.toDouble() ?? 0.0;
+                            final isLow = stock <= minStock;
+                            final barcode = (prod['barcode'] ?? '').toString().trim();
+
+                            return Card(
+                              elevation: 0.8,
+                              color: Colors.white,
+                              child: ListTile(
+                                onTap: () => _openProductFormDialog(existing: prod),
+                                leading: CircleAvatar(
+                                  backgroundColor: isLow
+                                      ? const Color(0xFFFEE2E2)
+                                      : const Color(0xFFDBEAFE),
+                                  child: Icon(
+                                    Icons.inventory_2_outlined,
+                                    color: isLow
+                                        ? const Color(0xFFDC2626)
+                                        : const Color(0xFF1545B5),
+                                  ),
+                                ),
+                                title: Text(
+                                  (prod['name'] ?? '').toString(),
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                subtitle: Text(
+                                  'شراء: ${buyPrice.toStringAsFixed(1)} • بيع: ${salePrice.toStringAsFixed(1)} $_currencySymbol'
+                                  '${barcode.isNotEmpty ? ' • باركود: $barcode' : ''}',
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                                trailing: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: isLow ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    'الرصيد: ${stock == stock.roundToDouble() ? stock.toInt() : stock.toStringAsFixed(1)}',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+// =============================================================================
+// القسم (8 من 10): شاشة العملاء والموردين والديون والسندات (ContactsScreen)
+// =============================================================================
+
+class ContactsScreen extends StatefulWidget {
+  const ContactsScreen({super.key});
+
+  @override
+  State<ContactsScreen> createState() => _ContactsScreenState();
+}
+
+class _ContactsScreenState extends State<ContactsScreen> {
+  String _activeType = 'customer'; // customer | supplier
+  DbRows _contacts = [];
+  String _currencySymbol = 'ريال';
+  String _searchQuery = '';
+  bool _loading = true;
+
+  final TextEditingController _searchCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadContacts();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadContacts() async {
+    setState(() => _loading = true);
+    final settings = await DatabaseHelper.instance.getSettingsMap();
+    final rows = await DatabaseHelper.instance.queryContacts(type: _activeType);
+    if (!mounted) return;
+    setState(() {
+      _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
+      _contacts = rows;
+      _loading = false;
+    });
+  }
+
+  Future<void> _openAddOrEditContactDialog({DbRow? existing}) async {
+    final isEdit = existing != null;
+    final isCustomer = _activeType == 'customer';
+    final nameCtrl = TextEditingController(text: (existing?['name'] ?? '').toString());
+    final phoneCtrl = TextEditingController(text: (existing?['phone'] ?? '').toString());
+    final addressCtrl = TextEditingController(text: (existing?['address'] ?? '').toString());
+    final balanceCtrl = TextEditingController(
+      text: ((existing?['balance'] as num?)?.toDouble() ?? 0.0).toString(),
+    );
+    final notesCtrl = TextEditingController(text: (existing?['notes'] ?? '').toString());
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text(
+            isEdit
+                ? (isCustomer ? 'تعديل بيانات العميل' : 'تعديل بيانات المورد')
+                : (isCustomer ? 'إضافة عميل جديد' : 'إضافة مورد جديد'),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
+          ),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   TextField(
-                    controller: amountCtrl,
-                    autofocus: true,
+                    controller: nameCtrl,
+                    decoration: InputDecoration(
+                      labelText: isCustomer ? 'اسم العميل *' : 'اسم المورد *',
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'رقم الهاتف',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: addressCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'العنوان',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: balanceCtrl,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
-                      labelText: 'المبلغ المدفوع ($_currencySymbol) *',
+                      labelText: isCustomer
+                          ? 'الرصيد الافتتاحي / الدين عليه ($_currencySymbol)'
+                          : 'الرصيد المستحق له ($_currencySymbol)',
                       border: const OutlineInputBorder(),
+                      isDense: true,
                     ),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: notesCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'البيان / ملاحظات السند (اختياري)',
+                      labelText: 'ملاحظات',
                       border: OutlineInputBorder(),
+                      isDense: true,
                     ),
-                  ),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: printVoucherAfter,
-                    onChanged: (v) => setDialogState(() => printVoucherAfter = v ?? true),
-                    title: const Text('طباعة إيصال السند حرارياً', style: TextStyle(fontSize: 13.5)),
                   ),
                 ],
               ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                final name = nameCtrl.text.trim();
+                if (name.isEmpty) return;
+                final data = <String, Object?>{
+                  'name': name,
+                  'phone': phoneCtrl.text.trim(),
+                  'address': addressCtrl.text.trim(),
+                  'type': _activeType,
+                  'balance': double.tryParse(balanceCtrl.text.trim()) ?? 0.0,
+                  'notes': notesCtrl.text.trim(),
+                };
+                if (isEdit) {
+                  final db = await DatabaseHelper.instance.database;
+                  await db.update(
+                    'contacts',
+                    data,
+                    where: 'id = ?',
+                    whereArgs: [existing['id']],
+                  );
+                } else {
+                  await DatabaseHelper.instance.insertContact(data);
+                }
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _loadContacts();
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPaymentDialog(DbRow contact) async {
+    final isCustomer = _activeType == 'customer';
+    final contactId = contact['id'] as int;
+    final contactName = (contact['name'] ?? '').toString();
+    final currentBalance = (contact['balance'] as num?)?.toDouble() ?? 0.0;
+
+    final amountCtrl = TextEditingController(
+      text: currentBalance > 0 ? currentBalance.toStringAsFixed(2) : '',
+    );
+    final notesCtrl = TextEditingController();
+    bool printVoucher = true;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: Text(
+              isCustomer ? 'سند قبض من عميل' : 'سند صرف لمورد',
+              style: const TextStyle(fontWeight: FontWeight.bold),
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '$contactName • الرصيد الحالي: ${currentBalance.toStringAsFixed(2)} $_currencySymbol',
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: amountCtrl,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'المبلغ ($_currencySymbol)',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: notesCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'البيان / ملاحظات (اختياري)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: printVoucher,
+                  onChanged: (v) => setDialogState(() => printVoucher = v ?? true),
+                  title: const Text('طباعة السند حرارياً بعد الحفظ', style: TextStyle(fontSize: 13)),
+                ),
+              ],
             ),
             actions: [
               TextButton(
@@ -8078,41 +4676,27 @@ class _ContactsScreenState extends State<ContactsScreen>
               ),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                  backgroundColor: isCustomer ? const Color(0xFF16A34A) : const Color(0xFF1545B5),
+                  backgroundColor: isCustomer ? const Color(0xFF16A34A) : const Color(0xFF2563EB),
                 ),
                 onPressed: () async {
                   final amt = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-                  if (amt <= 0) {
-                    ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(content: Text('يرجى إدخال مبلغ صحيح أكبر من الصفر')),
-                    );
-                    return;
-                  }
-                  final notes = notesCtrl.text.trim();
+                  if (amt <= 0) return;
                   await DatabaseHelper.instance.recordContactPayment(
-                    contactId: cid,
-                    contactType: cType,
+                    contactId: contactId,
+                    contactType: _activeType,
                     amount: amt,
-                    notes: notes,
+                    notes: notesCtrl.text.trim(),
                   );
-
-                  final updatedBalance = currentBal - amt;
                   if (ctx.mounted) Navigator.of(ctx).pop();
-                  await _loadData();
-
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('تم تسجيل السند وتحديث الرصيد والصندوق بنجاح')),
-                    );
-                  }
-                  if (printVoucherAfter) {
+                  await _loadContacts();
+                  if (printVoucher) {
                     await ThermalPrintService.printVoucher(
                       title: isCustomer ? 'سند قبض نقدي' : 'سند صرف نقدي',
-                      partyLabel: isCustomer ? 'استلمنا من العميل' : 'صرفنا إلى المورد',
-                      partyName: cName,
+                      partyLabel: isCustomer ? 'استلمنا من العميل' : 'صرفنا للمورد',
+                      partyName: contactName,
                       amount: amt,
-                      remainingBalance: updatedBalance,
-                      notes: notes,
+                      remainingBalance: (currentBalance - amt),
+                      notes: notesCtrl.text.trim(),
                     );
                   }
                 },
@@ -8126,266 +4710,99 @@ class _ContactsScreenState extends State<ContactsScreen>
     );
   }
 
-  Future<void> _showContactStatementSheet(DbRow contact) async {
-    final int cid = contact['id'] as int;
-    final String cName = (contact['name'] ?? '').toString();
-    final String cType = (contact['type'] ?? 'customer').toString();
-    final bool isCustomer = cType == 'customer';
-    final double balance = (contact['balance'] as num?)?.toDouble() ?? 0.0;
-
-    final db = await DatabaseHelper.instance.database;
-    final invoices = await db.query(
-      'invoices',
-      where: 'contact_id = ?',
-      whereArgs: [cid],
-      orderBy: 'id DESC',
-    );
-    final payments = await db.query(
-      'cash_transactions',
-      where: 'contact_id = ? AND category IN (?, ?)',
-      whereArgs: [cid, 'سند قبض عميل', 'سند صرف مورد'],
-      orderBy: 'id DESC',
-    );
-
-    if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.72,
-          maxChildSize: 0.92,
-          builder: (_, scrollCtrl) => Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'كشف حساب: $cName',
-                            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                          ),
-                          Text(
-                            'الرصيد المتبقي: ${balance.toStringAsFixed(2)} $_currencySymbol',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.bold,
-                              color: balance > 0 ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    FilledButton.icon(
-                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
-                      onPressed: () {
-                        Navigator.of(ctx).pop();
-                        _showPaymentVoucherDialog(contact);
-                      },
-                      icon: const Icon(Icons.payments_outlined, size: 18),
-                      label: Text(isCustomer ? 'سند قبض' : 'سند صرف'),
-                    ),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView(
-                  controller: scrollCtrl,
-                  padding: const EdgeInsets.all(12),
-                  children: [
-                    const Text(
-                      'الفواتير المسجلة:',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF1545B5)),
-                    ),
-                    const SizedBox(height: 6),
-                    if (invoices.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text('لا توجد فواتير مسجلة لهذا الحساب', style: TextStyle(color: Colors.black54)),
-                      )
-                    else
-                      ...invoices.map((inv) {
-                        final total = (inv['total'] as num?)?.toDouble() ?? 0.0;
-                        final rem = (inv['remaining'] as num?)?.toDouble() ?? 0.0;
-                        final dt = (inv['created_at'] ?? '').toString().replaceAll('T', ' ').split('.').first;
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          child: ListTile(
-                            dense: true,
-                            title: Text('فاتورة ${inv['invoice_number']} • الإجمالي: ${total.toStringAsFixed(2)}'),
-                            subtitle: Text('المتبقي الآجل: ${rem.toStringAsFixed(2)} $_currencySymbol • $dt'),
-                            trailing: IconButton(
-                              icon: const Icon(Icons.print_outlined, size: 20),
-                              onPressed: () => ThermalPrintService.printInvoiceById(inv['id'] as int),
-                            ),
-                          ),
-                        );
-                      }),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'السندات والدفعات النقدية:',
-                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF16A34A)),
-                    ),
-                    const SizedBox(height: 6),
-                    if (payments.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 8),
-                        child: Text('لا توجد سندات قبض أو صرف مسجلة', style: TextStyle(color: Colors.black54)),
-                      )
-                    else
-                      ...payments.map((pay) {
-                        final amt = (pay['amount'] as num?)?.toDouble() ?? 0.0;
-                        final dt = (pay['created_at'] ?? '').toString().replaceAll('T', ' ').split('.').first;
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          child: ListTile(
-                            dense: true,
-                            leading: const Icon(Icons.receipt_outlined, color: Color(0xFF16A34A)),
-                            title: Text('${pay['category']}: ${amt.toStringAsFixed(2)} $_currencySymbol'),
-                            subtitle: Text('${pay['description'] ?? ''}\n$dt'),
-                          ),
-                        );
-                      }),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _callPhone(String phone) async {
-    final clean = phone.trim();
-    if (clean.isEmpty) return;
-    final uri = Uri.parse('tel:$clean');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    }
+  DbRows get _filteredContacts {
+    final q = _searchQuery.trim().toLowerCase();
+    if (q.isEmpty) return _contacts;
+    return _contacts.where((c) {
+      final name = (c['name'] ?? '').toString().toLowerCase();
+      final phone = (c['phone'] ?? '').toString().toLowerCase();
+      return name.contains(q) || phone.contains(q);
+    }).toList();
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = _filteredContacts;
-    final isCustomerTab = _tabController.index == 0;
-    final totalDebt = _totalDebtForType(_currentType);
+    final items = _filteredContacts;
+    final isCustomer = _activeType == 'customer';
+    double totalBalance = 0.0;
+    for (final c in _contacts) {
+      totalBalance += (c['balance'] as num?)?.toDouble() ?? 0.0;
+    }
 
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         backgroundColor: const Color(0xFFF3F4F6),
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'العملاء والموردين',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'تصدير كشف الحسابات Excel',
-              icon: const Icon(Icons.file_download_outlined),
-              onPressed: () async {
-                final StrMatrix rows = [];
-                for (final c in list) {
-                  rows.add([
-                    (c['name'] ?? '').toString(),
-                    (c['phone'] ?? '').toString(),
-                    (c['address'] ?? '').toString(),
-                    ((c['balance'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
-                  ]);
-                }
-                await CsvExportService.writeCsvAndShare(
-                  fileNamePrefix: isCustomerTab ? 'customers_balances' : 'suppliers_balances',
-                  headers: ['الاسم', 'الهاتف', 'العنوان', 'الرصيد المتبقي'],
-                  rows: rows,
-                  shareSubject: isCustomerTab ? 'كشف أرصدة العملاء' : 'كشف أرصدة الموردين',
-                );
-              },
-            ),
-          ],
-          bottom: TabBar(
-            controller: _tabController,
-            labelColor: const Color(0xFF1545B5),
-            indicatorColor: const Color(0xFF1545B5),
-            tabs: const [
-              Tab(icon: Icon(Icons.people_outline), text: 'العملاء'),
-              Tab(icon: Icon(Icons.local_shipping_outlined), text: 'الموردون'),
-            ],
-          ),
+          title: const Text('العملاء والموردين', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5)),
         ),
         floatingActionButton: FloatingActionButton.extended(
-          backgroundColor: const Color(0xFF1545B5),
+          backgroundColor: const Color(0xFF7C3AED),
           foregroundColor: Colors.white,
-          onPressed: () => _showAddOrEditContactDialog(),
+          onPressed: () => _openAddOrEditContactDialog(),
           icon: const Icon(Icons.person_add_alt_1),
-          label: Text(isCustomerTab ? 'إضافة عميل' : 'إضافة مورد'),
+          label: Text(isCustomer ? 'إضافة عميل' : 'إضافة مورد'),
         ),
         body: Column(
           children: [
             Container(
               color: Colors.white,
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              padding: const EdgeInsets.all(10),
               child: Column(
                 children: [
-                  TextField(
-                    controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _search = v),
-                    decoration: InputDecoration(
-                      hintText: isCustomerTab
-                          ? 'ابحث باسم العميل أو رقم الهاتف...'
-                          : 'ابحث باسم المورد أو رقم الهاتف...',
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: _search.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.close, size: 18),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() => _search = '');
-                              },
-                            )
-                          : null,
-                      isDense: true,
-                      filled: true,
-                      fillColor: const Color(0xFFF3F4F6),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide.none,
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                        value: 'customer',
+                        icon: Icon(Icons.people_outline),
+                        label: Text('العملاء (الديون لنا)'),
                       ),
-                    ),
+                      ButtonSegment(
+                        value: 'supplier',
+                        icon: Icon(Icons.local_shipping_outlined),
+                        label: Text('الموردين (مستحقات لهم)'),
+                      ),
+                    ],
+                    selected: {_activeType},
+                    onSelectionChanged: (sel) {
+                      setState(() => _activeType = sel.first);
+                      _loadContacts();
+                    },
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      FilterChip(
-                        label: Text(
-                          isCustomerTab ? 'المدينون فقط' : 'المستحق لهم فقط',
-                          style: const TextStyle(fontSize: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _searchCtrl,
+                          onChanged: (v) => setState(() => _searchQuery = v),
+                          decoration: InputDecoration(
+                            hintText: isCustomer ? 'ابحث عن عميل...' : 'ابحث عن مورد...',
+                            prefixIcon: const Icon(Icons.search),
+                            isDense: true,
+                            filled: true,
+                            fillColor: const Color(0xFFF3F4F6),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
                         ),
-                        selected: _onlyWithBalance,
-                        onSelected: (v) => setState(() => _onlyWithBalance = v),
                       ),
-                      Text(
-                        '${isCustomerTab ? 'إجمالي ديون العملاء' : 'إجمالي مستحقات الموردين'}: '
-                        '${totalDebt.toStringAsFixed(2)}$_currencySymbol',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12.5,
-                          color: Color(0xFFDC2626),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF3E8FF),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          'الإجمالي: ${totalBalance.toStringAsFixed(1)} $_currencySymbol',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF6D28D9),
+                            fontSize: 12.5,
+                          ),
                         ),
                       ),
                     ],
@@ -8396,86 +4813,47 @@ class _ContactsScreenState extends State<ContactsScreen>
             Expanded(
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
-                  : list.isEmpty
-                      ? Center(
-                          child: Text(
-                            isCustomerTab ? 'لا يوجد عملاء مسجلون' : 'لا يوجد موردون مسجلون',
-                            style: const TextStyle(color: Colors.black54),
-                          ),
-                        )
+                  : items.isEmpty
+                      ? Center(child: Text(isCustomer ? 'لا يوجد عملاء مسجلون بعد' : 'لا يوجد موردون مسجلون بعد'))
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
-                          itemCount: list.length,
+                          itemCount: items.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 8),
                           itemBuilder: (_, idx) {
-                            final c = list[idx];
+                            final c = items[idx];
                             final bal = (c['balance'] as num?)?.toDouble() ?? 0.0;
-                            final phone = (c['phone'] ?? '').toString();
-                            final address = (c['address'] ?? '').toString();
+                            final phone = (c['phone'] ?? '').toString().trim();
 
                             return Card(
+                              elevation: 0.8,
                               color: Colors.white,
-                              surfaceTintColor: Colors.white,
-                              margin: EdgeInsets.zero,
                               child: ListTile(
-                                onTap: () => _showContactStatementSheet(c),
+                                onTap: () => _openAddOrEditContactDialog(existing: c),
                                 leading: CircleAvatar(
-                                  backgroundColor: isCustomerTab
-                                      ? const Color(0xFFDBEAFE)
-                                      : const Color(0xFFEDE9FE),
+                                  backgroundColor: isCustomer
+                                      ? const Color(0xFFEDE9FE)
+                                      : const Color(0xFFDBEAFE),
                                   child: Icon(
-                                    isCustomerTab ? Icons.person : Icons.storefront,
-                                    color: isCustomerTab
-                                        ? const Color(0xFF1545B5)
-                                        : const Color(0xFF7C3AED),
+                                    isCustomer ? Icons.person : Icons.storefront,
+                                    color: isCustomer
+                                        ? const Color(0xFF7C3AED)
+                                        : const Color(0xFF2563EB),
                                   ),
                                 ),
                                 title: Text(
                                   (c['name'] ?? '').toString(),
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
                                 ),
-                                subtitle: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (phone.isNotEmpty || address.isNotEmpty)
-                                      Text(
-                                        [if (phone.isNotEmpty) phone, if (address.isNotEmpty) address]
-                                            .join(' • '),
-                                        style: const TextStyle(fontSize: 12, color: Colors.black54),
-                                      ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      'الرصيد: ${bal.toStringAsFixed(2)}$_currencySymbol',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 13,
-                                        color: bal > 0
-                                            ? const Color(0xFFDC2626)
-                                            : const Color(0xFF16A34A),
-                                      ),
-                                    ),
-                                  ],
+                                subtitle: Text(
+                                  '${phone.isNotEmpty ? 'هاتف: $phone • ' : ''}الرصيد: ${bal.toStringAsFixed(2)} $_currencySymbol',
+                                  style: TextStyle(
+                                    color: bal > 0 ? const Color(0xFFDC2626) : Colors.black54,
+                                    fontWeight: bal > 0 ? FontWeight.w600 : FontWeight.normal,
+                                  ),
                                 ),
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    if (phone.isNotEmpty)
-                                      IconButton(
-                                        tooltip: 'اتصال',
-                                        icon: const Icon(Icons.call_outlined, color: Color(0xFF16A34A), size: 20),
-                                        onPressed: () => _callPhone(phone),
-                                      ),
-                                    IconButton(
-                                      tooltip: isCustomerTab ? 'سند قبض' : 'سند صرف',
-                                      icon: const Icon(Icons.payments_outlined, color: Color(0xFF1545B5)),
-                                      onPressed: () => _showPaymentVoucherDialog(c),
-                                    ),
-                                    IconButton(
-                                      tooltip: 'تعديل',
-                                      icon: const Icon(Icons.edit_outlined, color: Colors.black54, size: 20),
-                                      onPressed: () => _showAddOrEditContactDialog(existing: c),
-                                    ),
-                                  ],
+                                trailing: FilledButton.tonal(
+                                  onPressed: () => _openPaymentDialog(c),
+                                  child: Text(isCustomer ? 'سند قبض' : 'سند صرف'),
                                 ),
                               ),
                             );
@@ -8488,9 +4866,8 @@ class _ContactsScreenState extends State<ContactsScreen>
     );
   }
 }
-
 // =============================================================================
-// شاشة الصندوق والمصاريف (CashboxScreen)
+// القسم (9 من 10): شاشة الصندوق والمصاريف (CashboxScreen) والتقارير والأرباح (ReportsScreen)
 // =============================================================================
 
 class CashboxScreen extends StatefulWidget {
@@ -8503,230 +4880,131 @@ class CashboxScreen extends StatefulWidget {
 class _CashboxScreenState extends State<CashboxScreen> {
   DbRows _transactions = [];
   String _currencySymbol = 'ريال';
+  double _cashBalance = 0.0;
   double _cashIn = 0.0;
   double _cashOut = 0.0;
-  double _cashBalance = 0.0;
-  String _filterType = 'all'; // all | in | out | expense
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _loadCashbox();
   }
 
-  Future<void> _loadData() async {
+  Future<void> _loadCashbox() async {
     setState(() => _loading = true);
     final settings = await DatabaseHelper.instance.getSettingsMap();
-    final txs = await DatabaseHelper.instance.queryCashTransactions();
     final summary = await DatabaseHelper.instance.getFinancialSummary();
-
+    final rows = await DatabaseHelper.instance.queryCashTransactions();
     if (!mounted) return;
     setState(() {
       _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
-      _transactions = txs;
+      _cashBalance = summary['cashBalance'] ?? 0.0;
       _cashIn = summary['cashIn'] ?? 0.0;
       _cashOut = summary['cashOut'] ?? 0.0;
-      _cashBalance = summary['cashBalance'] ?? 0.0;
+      _transactions = rows;
       _loading = false;
     });
   }
 
-  DbRows get _filteredTransactions {
-    if (_filterType == 'all') return _transactions;
-    return _transactions.where((t) => (t['type'] ?? '').toString() == _filterType).toList();
-  }
-
-  Future<void> _showNewCashTransactionDialog({required String initialType}) async {
-    String txType = initialType; // in | expense | out
+  Future<void> _openAddTransactionDialog({required String type}) async {
+    final isExpense = type == 'expense';
     final amountCtrl = TextEditingController();
+    final categoryCtrl = TextEditingController(
+      text: isExpense ? 'مصروفات تشغيلية' : 'إيداع نقدي',
+    );
     final descCtrl = TextEditingController();
-    String selectedCategory = txType == 'in'
-        ? 'إيداع رأس مال / إيراد'
-        : (txType == 'expense' ? 'إيجار / كهرباء / إنترنت' : 'مسحوبات شخصية');
-
-    final expenseCategories = [
-      'إيجار / كهرباء / إنترنت',
-      'رواتب وأجور',
-      'نقل ومواصلات',
-      'قرطاسية ومستلزمات',
-      'صيانة وتشغيل',
-      'مصروفات نثرية أخرى',
-    ];
-    final inCategories = [
-      'إيداع رأس مال / إيراد',
-      'إيرادات خدمات إضافية',
-      'استرداد مبلغ',
-    ];
-    final outCategories = [
-      'مسحوبات شخصية',
-      'سداد التزامات',
-      'صرف نقدي عام',
-    ];
 
     await showDialog<void>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final cats = txType == 'in'
-              ? inCategories
-              : (txType == 'expense' ? expenseCategories : outCategories);
-          if (!cats.contains(selectedCategory)) {
-            selectedCategory = cats.first;
-          }
-
-          return Directionality(
-            textDirection: TextDirection.rtl,
-            child: AlertDialog(
-              backgroundColor: Colors.white,
-              surfaceTintColor: Colors.white,
-              title: const Text(
-                'تسجيل حركة مالية في الصندوق',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
-              ),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: 'in', label: Text('قبض / إيداع')),
-                        ButtonSegment(value: 'expense', label: Text('مصروف')),
-                        ButtonSegment(value: 'out', label: Text('صرف')),
-                      ],
-                      selected: {txType},
-                      onSelectionChanged: (sel) {
-                        setDialogState(() {
-                          txType = sel.first;
-                        });
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      value: selectedCategory,
-                      decoration: const InputDecoration(
-                        labelText: 'البند / التصنيف',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: cats
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                          .toList(),
-                      onChanged: (v) => setDialogState(() => selectedCategory = v ?? cats.first),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: amountCtrl,
-                      autofocus: true,
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                      decoration: InputDecoration(
-                        labelText: 'المبلغ ($_currencySymbol) *',
-                        border: const OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: descCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'البيان / التفاصيل (اختياري)',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text(
+            isExpense ? 'تسجيل مصروف جديد' : 'تسجيل إيداع في الصندوق',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: amountCtrl,
+                autofocus: true,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'المبلغ ($_currencySymbol) *',
+                  border: const OutlineInputBorder(),
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('إلغاء'),
+              const SizedBox(height: 10),
+              TextField(
+                controller: categoryCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'البند / التصنيف (مثلاً: إيجار، كهرباء، رواتب)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
                 ),
-                FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: txType == 'in'
-                        ? const Color(0xFF16A34A)
-                        : const Color(0xFFDC2626),
-                  ),
-                  onPressed: () async {
-                    final amt = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
-                    if (amt <= 0) {
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        const SnackBar(content: Text('أدخل مبلغاً صحيحاً أكبر من الصفر')),
-                      );
-                      return;
-                    }
-                    await DatabaseHelper.instance.insertCashTransaction({
-                      'type': txType,
-                      'amount': amt,
-                      'category': selectedCategory,
-                      'description': descCtrl.text.trim().isEmpty
-                          ? selectedCategory
-                          : descCtrl.text.trim(),
-                    });
-                    if (ctx.mounted) Navigator.of(ctx).pop();
-                    await _loadData();
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('تم تسجيل الحركة المالية بنجاح')),
-                      );
-                    }
-                  },
-                  child: const Text('حفظ الحركة'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: descCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'البيان / التفاصيل',
+                  border: OutlineInputBorder(),
+                  isDense: true,
                 ),
-              ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('إلغاء'),
             ),
-          );
-        },
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: isExpense ? const Color(0xFFDC2626) : const Color(0xFF16A34A),
+              ),
+              onPressed: () async {
+                final amt = double.tryParse(amountCtrl.text.trim()) ?? 0.0;
+                if (amt <= 0) return;
+                await DatabaseHelper.instance.insertCashTransaction({
+                  'type': type,
+                  'amount': amt,
+                  'category': categoryCtrl.text.trim(),
+                  'description': descCtrl.text.trim().isEmpty
+                      ? categoryCtrl.text.trim()
+                      : descCtrl.text.trim(),
+                });
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                await _loadCashbox();
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final list = _filteredTransactions;
-
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         backgroundColor: const Color(0xFFF3F4F6),
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'الصندوق والمصاريف',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-          ),
+          title: const Text('الصندوق والمصاريف', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5)),
           actions: [
             IconButton(
-              tooltip: 'تصدير حركات الصندوق Excel',
-              icon: const Icon(Icons.file_download_outlined),
-              onPressed: () async {
-                final StrMatrix rows = [];
-                for (final t in list) {
-                  final typeStr = (t['type'] ?? '').toString();
-                  final label = typeStr == 'in'
-                      ? 'وارد'
-                      : (typeStr == 'expense' ? 'مصروف' : 'صادر');
-                  rows.add([
-                    label,
-                    (t['category'] ?? '').toString(),
-                    (t['description'] ?? '').toString(),
-                    ((t['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(2),
-                    (t['created_at'] ?? '').toString().replaceAll('T', ' ').split('.').first,
-                  ]);
-                }
-                await CsvExportService.writeCsvAndShare(
-                  fileNamePrefix: 'cashbox_statement',
-                  headers: ['النوع', 'البند', 'البيان', 'المبلغ', 'التاريخ'],
-                  rows: rows,
-                  shareSubject: 'كشف حركة الصندوق والمصاريف',
-                );
-              },
+              tooltip: 'تحديث',
+              icon: const Icon(Icons.refresh),
+              onPressed: _loadCashbox,
             ),
           ],
         ),
         body: Column(
           children: [
-            // بطاقة ملخص رصيد الصندوق
             Container(
               color: Colors.white,
               padding: const EdgeInsets.all(12),
@@ -8734,37 +5012,37 @@ class _CashboxScreenState extends State<CashboxScreen> {
                 children: [
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                    padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF1545B5),
-                      borderRadius: BorderRadius.circular(14),
+                      color: const Color(0xFF0F172A),
+                      borderRadius: BorderRadius.circular(12),
                     ),
                     child: Column(
                       children: [
                         const Text(
-                          'الرصيد النقدي المتوفر في الصندوق',
-                          style: TextStyle(color: Color(0xFFDBEAFE), fontSize: 13),
+                          'الرصيد النقدي الحالي في الصندوق',
+                          style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 4),
                         Text(
-                          '${_cashBalance.toStringAsFixed(2)}$_currencySymbol',
+                          '${_cashBalance.toStringAsFixed(2)} $_currencySymbol',
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 22,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceAround,
+                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                           children: [
                             Text(
-                              'إجمالي الوارد: ${_cashIn.toStringAsFixed(1)}',
-                              style: const TextStyle(color: Color(0xFF86EFAC), fontWeight: FontWeight.bold, fontSize: 12.5),
+                              'الوارد: ${_cashIn.toStringAsFixed(1)}',
+                              style: const TextStyle(color: Color(0xFF4ADE80), fontWeight: FontWeight.bold),
                             ),
                             Text(
-                              'إجمالي الصادر: ${_cashOut.toStringAsFixed(1)}',
-                              style: const TextStyle(color: Color(0xFFFCA5A5), fontWeight: FontWeight.bold, fontSize: 12.5),
+                              'المنصرف: ${_cashOut.toStringAsFixed(1)}',
+                              style: const TextStyle(color: Color(0xFFF87171), fontWeight: FontWeight.bold),
                             ),
                           ],
                         ),
@@ -8776,84 +5054,43 @@ class _CashboxScreenState extends State<CashboxScreen> {
                     children: [
                       Expanded(
                         child: FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
-                          onPressed: () => _showNewCashTransactionDialog(initialType: 'in'),
-                          icon: const Icon(Icons.add_circle_outline, size: 19),
-                          label: const Text('سند قبض / إيداع'),
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+                          onPressed: () => _openAddTransactionDialog(type: 'expense'),
+                          icon: const Icon(Icons.remove_circle_outline),
+                          label: const Text('تسجيل مصروف'),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
-                          onPressed: () => _showNewCashTransactionDialog(initialType: 'expense'),
-                          icon: const Icon(Icons.remove_circle_outline, size: 19),
-                          label: const Text('تسجيل مصروف'),
+                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
+                          onPressed: () => _openAddTransactionDialog(type: 'in'),
+                          icon: const Icon(Icons.add_circle_outline),
+                          label: const Text('إيداع في الصندوق'),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        ChoiceChip(
-                          label: const Text('الكل'),
-                          selected: _filterType == 'all',
-                          onSelected: (_) => setState(() => _filterType = 'all'),
-                        ),
-                        const SizedBox(width: 6),
-                        ChoiceChip(
-                          label: const Text('الوارد فقط'),
-                          selected: _filterType == 'in',
-                          onSelected: (_) => setState(() => _filterType = 'in'),
-                        ),
-                        const SizedBox(width: 6),
-                        ChoiceChip(
-                          label: const Text('المصروفات'),
-                          selected: _filterType == 'expense',
-                          onSelected: (_) => setState(() => _filterType = 'expense'),
-                        ),
-                        const SizedBox(width: 6),
-                        ChoiceChip(
-                          label: const Text('الصادر والمشتريات'),
-                          selected: _filterType == 'out',
-                          onSelected: (_) => setState(() => _filterType = 'out'),
-                        ),
-                      ],
-                    ),
-                  ),
                 ],
               ),
             ),
-
-            // قائمة الحركات المالية
             Expanded(
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
-                  : list.isEmpty
-                      ? const Center(
-                          child: Text(
-                            'لا توجد حركات مالية مسجلة في الصندوق',
-                            style: TextStyle(color: Colors.black54),
-                          ),
-                        )
+                  : _transactions.isEmpty
+                      ? const Center(child: Text('لا توجد حركات مالية مسجلة بعد'))
                       : ListView.separated(
                           padding: const EdgeInsets.all(10),
-                          itemCount: list.length,
+                          itemCount: _transactions.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 6),
                           itemBuilder: (_, idx) {
-                            final tx = list[idx];
-                            final typeStr = (tx['type'] ?? '').toString();
-                            final isIn = typeStr == 'in';
+                            final tx = _transactions[idx];
+                            final isIn = (tx['type'] ?? '') == 'in';
                             final amt = (tx['amount'] as num?)?.toDouble() ?? 0.0;
-                            final dt = (tx['created_at'] ?? '').toString().replaceAll('T', ' ').split('.').first;
-
+                            final dateText = (tx['created_at'] ?? '').toString().replaceAll('T', ' ').split('.').first;
                             return Card(
+                              elevation: 0.6,
                               color: Colors.white,
-                              surfaceTintColor: Colors.white,
-                              margin: EdgeInsets.zero,
                               child: ListTile(
                                 leading: CircleAvatar(
                                   backgroundColor: isIn
@@ -8865,18 +5102,17 @@ class _CashboxScreenState extends State<CashboxScreen> {
                                   ),
                                 ),
                                 title: Text(
-                                  (tx['category'] ?? '').toString(),
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5),
+                                  (tx['description'] ?? tx['category'] ?? '').toString(),
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
                                 ),
                                 subtitle: Text(
-                                  '${tx['description'] ?? ''}\n$dt',
-                                  style: const TextStyle(fontSize: 12),
+                                  '${tx['category'] ?? ''} • $dateText',
+                                  style: const TextStyle(fontSize: 11.5),
                                 ),
                                 trailing: Text(
-                                  '${isIn ? '+' : '-'}${amt.toStringAsFixed(2)}$_currencySymbol',
+                                  '${isIn ? '+' : '-'}${amt.toStringAsFixed(2)} $_currencySymbol',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
-                                    fontSize: 14,
                                     color: isIn ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
                                   ),
                                 ),
@@ -8891,9 +5127,6 @@ class _CashboxScreenState extends State<CashboxScreen> {
     );
   }
 }
-// =============================================================================
-// القسم (10 من 10): التقارير والأرباح + النسخ الاحتياطي + التفعيل والترخيص
-// =============================================================================
 
 class ReportsScreen extends StatefulWidget {
   const ReportsScreen({super.key});
@@ -8903,12 +5136,9 @@ class ReportsScreen extends StatefulWidget {
 }
 
 class _ReportsScreenState extends State<ReportsScreen> {
+  String _period = 'today'; // today | month | all
   String _currencySymbol = 'ريال';
-  String _period = 'today'; // today | month | all | custom
-  DateTime _customDate = DateTime.now();
-
   NumMap _summary = {};
-  DbRows _topProducts = [];
   bool _loading = true;
 
   @override
@@ -8917,545 +5147,128 @@ class _ReportsScreenState extends State<ReportsScreen> {
     _loadReport();
   }
 
-  String? get _activeDatePrefix {
+  String? _currentDatePrefix() {
     final now = DateTime.now();
     if (_period == 'today') {
       return now.toIso8601String().split('T').first;
     }
     if (_period == 'month') {
-      final y = now.year.toString().padLeft(4, '0');
-      final m = now.month.toString().padLeft(2, '0');
-      return '$y-$m';
-    }
-    if (_period == 'custom') {
-      final y = _customDate.year.toString().padLeft(4, '0');
-      final m = _customDate.month.toString().padLeft(2, '0');
-      final d = _customDate.day.toString().padLeft(2, '0');
-      return '$y-$m-$d';
+      final mm = now.month.toString().padLeft(2, '0');
+      return '${now.year}-$mm';
     }
     return null;
-  }
-
-  String get _periodTitle {
-    switch (_period) {
-      case 'today':
-        return 'تقرير اليوم (${_activeDatePrefix ?? ''})';
-      case 'month':
-        return 'تقرير الشهر الحالي (${_activeDatePrefix ?? ''})';
-      case 'custom':
-        return 'تقرير تاريخ (${_activeDatePrefix ?? ''})';
-      default:
-        return 'التقرير العام الشامل';
-    }
   }
 
   Future<void> _loadReport() async {
     setState(() => _loading = true);
     final settings = await DatabaseHelper.instance.getSettingsMap();
-    final prefix = _activeDatePrefix;
     final summary = await DatabaseHelper.instance.getFinancialSummary(
-      datePrefix: prefix,
+      datePrefix: _currentDatePrefix(),
     );
-
-    final db = await DatabaseHelper.instance.database;
-    final topRows = prefix != null
-        ? await db.rawQuery('''
-            SELECT ii.product_name,
-                   COALESCE(SUM(ii.quantity), 0) AS total_qty,
-                   COALESCE(SUM(ii.total), 0) AS total_sales,
-                   COALESCE(SUM((ii.unit_price - ii.cost_price) * ii.quantity), 0) AS total_profit
-            FROM invoice_items ii
-            INNER JOIN invoices inv ON inv.id = ii.invoice_id
-            WHERE inv.type = 'sale' AND inv.created_at LIKE ?
-            GROUP BY ii.product_name
-            ORDER BY total_qty DESC
-            LIMIT 15
-          ''', ['$prefix%'])
-        : await db.rawQuery('''
-            SELECT ii.product_name,
-                   COALESCE(SUM(ii.quantity), 0) AS total_qty,
-                   COALESCE(SUM(ii.total), 0) AS total_sales,
-                   COALESCE(SUM((ii.unit_price - ii.cost_price) * ii.quantity), 0) AS total_profit
-            FROM invoice_items ii
-            INNER JOIN invoices inv ON inv.id = ii.invoice_id
-            WHERE inv.type = 'sale'
-            GROUP BY ii.product_name
-            ORDER BY total_qty DESC
-            LIMIT 15
-          ''');
-
     if (!mounted) return;
     setState(() {
       _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
       _summary = summary;
-      _topProducts = topRows;
       _loading = false;
     });
   }
 
-  Future<void> _pickCustomReportDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _customDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2040),
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        _customDate = picked;
-        _period = 'custom';
-      });
-      await _loadReport();
-    }
-  }
-
-  Future<void> _printFinancialReportPdf() async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final storeName = (settings['store_name'] ?? 'نبراس SofT').toString();
-    final sales = _summary['salesTotal'] ?? 0.0;
-    final purchases = _summary['purchasesTotal'] ?? 0.0;
-    final grossProfit = _summary['grossProfit'] ?? 0.0;
-    final expenses = _summary['expensesTotal'] ?? 0.0;
-    final netProfit = _summary['netProfit'] ?? 0.0;
-    final cashBal = _summary['cashBalance'] ?? 0.0;
-    final invCost = _summary['inventoryCostValue'] ?? 0.0;
-    final custDebt = _summary['customersDebt'] ?? 0.0;
-    final suppDebt = _summary['suppliersDebt'] ?? 0.0;
-
-    final topHtml = StringBuffer();
-    for (int i = 0; i < _topProducts.length; i++) {
-      final p = _topProducts[i];
-      final qty = (p['total_qty'] as num?)?.toDouble() ?? 0.0;
-      final tSales = (p['total_sales'] as num?)?.toDouble() ?? 0.0;
-      final tProfit = (p['total_profit'] as num?)?.toDouble() ?? 0.0;
-      topHtml.writeln('''
-        <tr>
-          <td>${i + 1}</td>
-          <td>${p['product_name'] ?? ''}</td>
-          <td>$qty</td>
-          <td>${tSales.toStringAsFixed(2)}</td>
-          <td>${tProfit.toStringAsFixed(2)}</td>
-        </tr>
-      ''');
-    }
-
-    final topSectionHtml = _topProducts.isNotEmpty
-        ? '''
-      <h3 style="margin-top:18px;">الأصناف الأكثر مبيعاً</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>الصنف</th>
-            <th>الكمية المباعة</th>
-            <th>إجمالي المبيعات</th>
-            <th>الربح</th>
-          </tr>
-        </thead>
-        <tbody>$topHtml</tbody>
-      </table>
-      '''
-        : '';
-
-    final html = '''
-    <!DOCTYPE html>
-    <html dir="rtl" lang="ar">
-    <head>
-      <meta charset="UTF-8">
-      <style>
-        body { font-family: sans-serif; direction: rtl; padding: 16px; }
-        h2, h3, p { text-align: center; margin: 4px 0; }
-        table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12.5px; }
-        th, td { border: 1px solid #888; padding: 7px; text-align: center; }
-        th { background-color: #e5e7eb; }
-        .right { text-align: right; font-weight: bold; }
-      </style>
-    </head>
-    <body>
-      <h2>$storeName</h2>
-      <h3>$_periodTitle</h3>
-      <table>
-        <tbody>
-          <tr><td class="right">إجمالي المبيعات</td><td>${sales.toStringAsFixed(2)} $_currencySymbol</td></tr>
-          <tr><td class="right">إجمالي المشتريات</td><td>${purchases.toStringAsFixed(2)} $_currencySymbol</td></tr>
-          <tr><td class="right">مجمل ربح المبيعات</td><td>${grossProfit.toStringAsFixed(2)} $_currencySymbol</td></tr>
-          <tr><td class="right">إجمالي المصروفات</td><td>${expenses.toStringAsFixed(2)} $_currencySymbol</td></tr>
-          <tr><td class="right">صافي الربح</td><td><strong>${netProfit.toStringAsFixed(2)} $_currencySymbol</strong></td></tr>
-          <tr><td class="right">الرصيد النقدي في الصندوق</td><td>${cashBal.toStringAsFixed(2)} $_currencySymbol</td></tr>
-          <tr><td class="right">قيمة البضاعة بالمخزن (بالتكلفة)</td><td>${invCost.toStringAsFixed(2)} $_currencySymbol</td></tr>
-          <tr><td class="right">إجمالي الديون التي على العملاء</td><td>${custDebt.toStringAsFixed(2)} $_currencySymbol</td></tr>
-          <tr><td class="right">إجمالي المستحقات للموردين</td><td>${suppDebt.toStringAsFixed(2)} $_currencySymbol</td></tr>
-        </tbody>
-      </table>
-
-      $topSectionHtml
-    </body>
-    </html>
-    ''';
-
-    await Printing.layoutPdf(
-      onLayout: (format) => Printing.convertHtml(format: format, html: html),
-    );
-  }
-
   Future<void> _exportReportCsv() async {
-    final rows = StrMatrix.from([
-      ['الفترة', _periodTitle],
+    final rows = <List<String>>[
       ['إجمالي المبيعات', (_summary['salesTotal'] ?? 0.0).toStringAsFixed(2)],
       ['إجمالي المشتريات', (_summary['purchasesTotal'] ?? 0.0).toStringAsFixed(2)],
-      ['مجمل ربح المبيعات', (_summary['grossProfit'] ?? 0.0).toStringAsFixed(2)],
-      ['إجمالي المصروفات', (_summary['expensesTotal'] ?? 0.0).toStringAsFixed(2)],
+      ['إجمالي الربح (قبل المصاريف)', (_summary['grossProfit'] ?? 0.0).toStringAsFixed(2)],
+      ['المصروفات', (_summary['expensesTotal'] ?? 0.0).toStringAsFixed(2)],
       ['صافي الربح', (_summary['netProfit'] ?? 0.0).toStringAsFixed(2)],
-      ['رصيد الصندوق الحالي', (_summary['cashBalance'] ?? 0.0).toStringAsFixed(2)],
+      ['رصيد الصندوق', (_summary['cashBalance'] ?? 0.0).toStringAsFixed(2)],
+      ['ديون العملاء لنا', (_summary['customersDebt'] ?? 0.0).toStringAsFixed(2)],
+      ['مستحقات الموردين لهم', (_summary['suppliersDebt'] ?? 0.0).toStringAsFixed(2)],
       ['قيمة المخزون بالتكلفة', (_summary['inventoryCostValue'] ?? 0.0).toStringAsFixed(2)],
-      ['ديون العملاء', (_summary['customersDebt'] ?? 0.0).toStringAsFixed(2)],
-      ['مستحقات الموردين', (_summary['suppliersDebt'] ?? 0.0).toStringAsFixed(2)],
-    ]);
+      ['قيمة المخزون بسعر البيع', (_summary['inventorySaleValue'] ?? 0.0).toStringAsFixed(2)],
+    ];
 
-    await CsvExportService.writeCsvAndShare(
-      fileNamePrefix: 'financial_report',
-      headers: ['البند', 'القيمة ($_currencySymbol)'],
+    final file = await CsvExportService.writeCsvAndShare(
+      fileNamePrefix: 'nebras_financial_report_$_period',
+      headers: ['البند المالي', 'القيمة ($_currencySymbol)'],
       rows: rows,
-      shareSubject: _periodTitle,
+      shareSubject: 'التقرير المالي - Nebras SofT Pos',
     );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم حفظ التقرير المالي في: ${file.path}')),
+      );
+    }
   }
 
-  Widget _buildKpiTile({
-    required String label,
-    required double amount,
-    required Color color,
-    required IconData icon,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF4B5563),
-                  ),
-                ),
-              ),
-              Icon(icon, size: 19, color: color),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '${amount.toStringAsFixed(2)} $_currencySymbol',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.bold,
-              color: color,
-            ),
-          ),
-        ],
+  Widget _reportTile(String title, double value, Color color, IconData icon) {
+    return Card(
+      elevation: 0.7,
+      color: Colors.white,
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: color.withAlpha(28),
+          child: Icon(icon, color: color),
+        ),
+        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+        trailing: Text(
+          '${value.toStringAsFixed(2)} $_currencySymbol',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: color),
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final salesTotal = _summary['salesTotal'] ?? 0.0;
-    final purchasesTotal = _summary['purchasesTotal'] ?? 0.0;
-    final grossProfit = _summary['grossProfit'] ?? 0.0;
-    final expensesTotal = _summary['expensesTotal'] ?? 0.0;
-    final netProfit = _summary['netProfit'] ?? 0.0;
-    final cashBalance = _summary['cashBalance'] ?? 0.0;
-    final invCost = _summary['inventoryCostValue'] ?? 0.0;
-    final invSale = _summary['inventorySaleValue'] ?? 0.0;
-    final customersDebt = _summary['customersDebt'] ?? 0.0;
-    final suppliersDebt = _summary['suppliersDebt'] ?? 0.0;
-
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
         backgroundColor: const Color(0xFFF3F4F6),
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'التقارير والأرباح',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-          ),
+          title: const Text('التقارير والأرباح', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5)),
           actions: [
             IconButton(
-              tooltip: 'تصدير Excel',
-              icon: const Icon(Icons.table_view_outlined),
+              tooltip: 'تصدير التقرير CSV',
+              icon: const Icon(Icons.download_outlined),
               onPressed: _exportReportCsv,
-            ),
-            IconButton(
-              tooltip: 'طباعة التقرير PDF',
-              icon: const Icon(Icons.print_outlined, color: Color(0xFF1545B5)),
-              onPressed: _printFinancialReportPdf,
             ),
           ],
         ),
         body: Column(
           children: [
-            // شريط تحديد الفترة الزمنية
             Container(
               color: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    ChoiceChip(
-                      label: const Text('اليوم'),
-                      selected: _period == 'today',
-                      onSelected: (_) {
-                        setState(() => _period = 'today');
-                        _loadReport();
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    ChoiceChip(
-                      label: const Text('هذا الشهر'),
-                      selected: _period == 'month',
-                      onSelected: (_) {
-                        setState(() => _period = 'month');
-                        _loadReport();
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    ChoiceChip(
-                      label: const Text('الكل'),
-                      selected: _period == 'all',
-                      onSelected: (_) {
-                        setState(() => _period = 'all');
-                        _loadReport();
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    ActionChip(
-                      avatar: const Icon(Icons.calendar_today, size: 15),
-                      label: Text(
-                        _period == 'custom' ? (_activeDatePrefix ?? 'تاريخ') : 'تاريخ محدد',
-                      ),
-                      onPressed: _pickCustomReportDate,
-                    ),
-                  ],
-                ),
+              padding: const EdgeInsets.all(10),
+              child: SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'today', label: Text('اليوم')),
+                  ButtonSegment(value: 'month', label: Text('هذا الشهر')),
+                  ButtonSegment(value: 'all', label: Text('الكل')),
+                ],
+                selected: {_period},
+                onSelectionChanged: (sel) {
+                  setState(() => _period = sel.first);
+                  _loadReport();
+                },
               ),
             ),
-
             Expanded(
               child: _loading
                   ? const Center(child: CircularProgressIndicator())
                   : ListView(
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(10),
                       children: [
-                        // بطاقة صافي الربح البارزة
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: netProfit >= 0
-                                ? const Color(0xFF15803D)
-                                : const Color(0xFFB91C1C),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Column(
-                            children: [
-                              Text(
-                                'صافي الربح ($_periodTitle)',
-                                style: const TextStyle(color: Colors.white70, fontSize: 13),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                '${netProfit.toStringAsFixed(2)} $_currencySymbol',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 24,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-
-                        // شبكة المؤشرات المالية
-                        GridView.count(
-                          shrinkWrap: true,
-                          physics: const NeverScrollableScrollPhysics(),
-                          crossAxisCount: 2,
-                          mainAxisSpacing: 8,
-                          crossAxisSpacing: 8,
-                          childAspectRatio: 2.05,
-                          children: [
-                            _buildKpiTile(
-                              label: 'إجمالي المبيعات',
-                              amount: salesTotal,
-                              color: const Color(0xFF16A34A),
-                              icon: Icons.point_of_sale,
-                            ),
-                            _buildKpiTile(
-                              label: 'إجمالي المشتريات',
-                              amount: purchasesTotal,
-                              color: const Color(0xFF2563EB),
-                              icon: Icons.shopping_bag_outlined,
-                            ),
-                            _buildKpiTile(
-                              label: 'مجمل ربح المبيعات',
-                              amount: grossProfit,
-                              color: const Color(0xFF0D9488),
-                              icon: Icons.trending_up,
-                            ),
-                            _buildKpiTile(
-                              label: 'المصروفات',
-                              amount: expensesTotal,
-                              color: const Color(0xFFDC2626),
-                              icon: Icons.money_off,
-                            ),
-                            _buildKpiTile(
-                              label: 'رصيد الصندوق',
-                              amount: cashBalance,
-                              color: const Color(0xFF1545B5),
-                              icon: Icons.account_balance_wallet_outlined,
-                            ),
-                            _buildKpiTile(
-                              label: 'قيمة المخزن (تكلفة)',
-                              amount: invCost,
-                              color: const Color(0xFFD97706),
-                              icon: Icons.inventory_2_outlined,
-                            ),
-                            _buildKpiTile(
-                              label: 'ديون العملاء',
-                              amount: customersDebt,
-                              color: const Color(0xFF7C3AED),
-                              icon: Icons.person_outline,
-                            ),
-                            _buildKpiTile(
-                              label: 'مستحقات الموردين',
-                              amount: suppliersDebt,
-                              color: const Color(0xFF4B5563),
-                              icon: Icons.local_shipping_outlined,
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFE5E7EB)),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              const Text(
-                                'القيمة البيعية للبضاعة المتوفرة:',
-                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-                              ),
-                              Text(
-                                '${invSale.toStringAsFixed(2)} $_currencySymbol',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                  color: Color(0xFF16A34A),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        // جدول الأصناف الأكثر مبيعاً
-                        const SizedBox(height: 16),
-                        const Text(
-                          'الأصناف الأكثر مبيعاً خلال الفترة',
-                          style: TextStyle(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1F2937),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (_topProducts.isEmpty)
-                          Container(
-                            padding: const EdgeInsets.all(20),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Center(
-                              child: Text(
-                                'لا توجد مبيعات مسجلة في هذه الفترة',
-                                style: TextStyle(color: Colors.black54),
-                              ),
-                            ),
-                          )
-                        else
-                          Container(
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: const Color(0xFFE5E7EB)),
-                            ),
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              physics: const NeverScrollableScrollPhysics(),
-                              itemCount: _topProducts.length,
-                              separatorBuilder: (_, __) => const Divider(height: 1),
-                              itemBuilder: (_, idx) {
-                                final item = _topProducts[idx];
-                                final qty = (item['total_qty'] as num?)?.toDouble() ?? 0.0;
-                                final tSales = (item['total_sales'] as num?)?.toDouble() ?? 0.0;
-                                final tProfit = (item['total_profit'] as num?)?.toDouble() ?? 0.0;
-
-                                return ListTile(
-                                  dense: true,
-                                  leading: CircleAvatar(
-                                    radius: 14,
-                                    backgroundColor: const Color(0xFFDBEAFE),
-                                    child: Text(
-                                      '${idx + 1}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: Color(0xFF1545B5),
-                                      ),
-                                    ),
-                                  ),
-                                  title: Text(
-                                    (item['product_name'] ?? '').toString(),
-                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
-                                  ),
-                                  subtitle: Text(
-                                    'الكمية المباعة: $qty  •  المبيعات: ${tSales.toStringAsFixed(1)}',
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                  trailing: Text(
-                                    'ربح: ${tProfit.toStringAsFixed(1)}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12.5,
-                                      color: Color(0xFF16A34A),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
+                        _reportTile('إجمالي المبيعات', _summary['salesTotal'] ?? 0.0, const Color(0xFF16A34A), Icons.trending_up),
+                        _reportTile('إجمالي المشتريات', _summary['purchasesTotal'] ?? 0.0, const Color(0xFF2563EB), Icons.shopping_cart),
+                        _reportTile('إجمالي الربح (قبل المصاريف)', _summary['grossProfit'] ?? 0.0, const Color(0xFF0D9488), Icons.attach_money),
+                        _reportTile('المصروفات', _summary['expensesTotal'] ?? 0.0, const Color(0xFFDC2626), Icons.money_off),
+                        _reportTile('صافي الربح الحقيقي', _summary['netProfit'] ?? 0.0, const Color(0xFF1545B5), Icons.account_balance),
+                        const Divider(height: 20),
+                        _reportTile('رصيد الصندوق النقدي', _summary['cashBalance'] ?? 0.0, const Color(0xFF0F172A), Icons.account_balance_wallet),
+                        _reportTile('إجمالي ديون العملاء لنا', _summary['customersDebt'] ?? 0.0, const Color(0xFF7C3AED), Icons.people),
+                        _reportTile('مستحقات الموردين لهم', _summary['suppliersDebt'] ?? 0.0, const Color(0xFFD97706), Icons.local_shipping),
+                        _reportTile('قيمة المخزون بسعر التكلفة', _summary['inventoryCostValue'] ?? 0.0, const Color(0xFF4B5563), Icons.inventory_2),
+                        _reportTile('قيمة المخزون بسعر البيع', _summary['inventorySaleValue'] ?? 0.0, const Color(0xFF059669), Icons.store),
                       ],
                     ),
             ),
@@ -9465,9 +5278,8 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 }
-
 // =============================================================================
-// شاشة النسخ الاحتياطي والإعدادات (BackupAndSettingsScreen)
+// القسم (10 من 10): النسخ الاحتياطي والإعدادات، شعار التطبيق، وبوابة التشغيل
 // =============================================================================
 
 class BackupAndSettingsScreen extends StatefulWidget {
@@ -9478,16 +5290,14 @@ class BackupAndSettingsScreen extends StatefulWidget {
 }
 
 class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
-  final TextEditingController _storeNameCtrl = TextEditingController();
-  final TextEditingController _storePhoneCtrl = TextEditingController();
-  final TextEditingController _storeAddressCtrl = TextEditingController();
-  final TextEditingController _currencyCtrl = TextEditingController();
-  final TextEditingController _exchangeRateCtrl = TextEditingController();
-  final TextEditingController _footerCtrl = TextEditingController();
-
+  final _storeNameCtrl = TextEditingController();
+  final _storePhoneCtrl = TextEditingController();
+  final _storeAddressCtrl = TextEditingController();
+  final _currencyCtrl = TextEditingController();
+  final _exchangeCtrl = TextEditingController();
+  final _footerCtrl = TextEditingController();
   String _paperWidth = '80';
   bool _loading = true;
-  bool _busy = false;
 
   @override
   void initState() {
@@ -9501,13 +5311,12 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
     _storePhoneCtrl.dispose();
     _storeAddressCtrl.dispose();
     _currencyCtrl.dispose();
-    _exchangeRateCtrl.dispose();
+    _exchangeCtrl.dispose();
     _footerCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadSettings() async {
-    setState(() => _loading = true);
     final map = await DatabaseHelper.instance.getSettingsMap();
     if (!mounted) return;
     setState(() {
@@ -9515,188 +5324,81 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
       _storePhoneCtrl.text = map['store_phone'] ?? '';
       _storeAddressCtrl.text = map['store_address'] ?? '';
       _currencyCtrl.text = map['currency_symbol'] ?? 'ريال';
-      _exchangeRateCtrl.text = map['exchange_rate'] ?? '1';
+      _exchangeCtrl.text = map['exchange_rate'] ?? '1';
       _footerCtrl.text = map['receipt_footer'] ?? 'شكراً لتعاملكم معنا';
-      _paperWidth = (map['paper_width'] ?? '80') == '58' ? '58' : '80';
+      _paperWidth = map['paper_width'] ?? '80';
       _loading = false;
     });
   }
 
-  Future<void> _saveAllSettings() async {
-    setState(() => _busy = true);
-    try {
-      await DatabaseHelper.instance.saveSetting(
-        'store_name',
-        _storeNameCtrl.text.trim().isEmpty ? 'نبراس SofT' : _storeNameCtrl.text.trim(),
-      );
-      await DatabaseHelper.instance.saveSetting('store_phone', _storePhoneCtrl.text.trim());
-      await DatabaseHelper.instance.saveSetting('store_address', _storeAddressCtrl.text.trim());
-      await DatabaseHelper.instance.saveSetting(
-        'currency_symbol',
-        _currencyCtrl.text.trim().isEmpty ? 'ريال' : _currencyCtrl.text.trim(),
-      );
-      final rateVal = double.tryParse(_exchangeRateCtrl.text.trim()) ?? 1.0;
-      await DatabaseHelper.instance.saveSetting(
-        'exchange_rate',
-        (rateVal > 0 ? rateVal : 1.0).toString(),
-      );
-      await DatabaseHelper.instance.saveSetting('receipt_footer', _footerCtrl.text.trim());
-      await DatabaseHelper.instance.saveSetting('paper_width', _paperWidth);
-
-      if (!mounted) return;
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم حفظ إعدادات المتجر والطباعة بنجاح')),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('حدث خطأ أثناء حفظ الإعدادات')),
-      );
-    }
+  Future<void> _saveSettings() async {
+    await DatabaseHelper.instance.saveSetting('store_name', _storeNameCtrl.text.trim());
+    await DatabaseHelper.instance.saveSetting('store_phone', _storePhoneCtrl.text.trim());
+    await DatabaseHelper.instance.saveSetting('store_address', _storeAddressCtrl.text.trim());
+    await DatabaseHelper.instance.saveSetting('currency_symbol', _currencyCtrl.text.trim());
+    await DatabaseHelper.instance.saveSetting('exchange_rate', _exchangeCtrl.text.trim());
+    await DatabaseHelper.instance.saveSetting('receipt_footer', _footerCtrl.text.trim());
+    await DatabaseHelper.instance.saveSetting('paper_width', _paperWidth);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم حفظ إعدادات النظام بنجاح')),
+    );
   }
 
-  Future<void> _createAndShareBackup() async {
-    setState(() => _busy = true);
+  Future<void> _createBackup() async {
     try {
       await AppPermissionsService.ensureStoragePermissions();
-      final db = await DatabaseHelper.instance.database;
-      try {
-        await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-      } catch (_) {}
-
       final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
       final dbFile = File(dbPath);
-      if (!await dbFile.exists()) {
-        throw Exception('Database file not found');
-      }
+      if (!await dbFile.exists()) return;
 
       final docsDir = await getApplicationDocumentsDirectory();
-      final now = DateTime.now();
-      final stamp =
-          '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-      final backupFile = File('${docsDir.path}/Nebras_SofT_Backup_$stamp.db');
+      final ts = DateTime.now().toIso8601String().replaceAll(':', '-').split('.').first;
+      final backupFile = File(p.join(docsDir.path, 'Nebras_Pos_Backup_$ts.db'));
       await dbFile.copy(backupFile.path);
 
-      if (!mounted) return;
-      setState(() => _busy = false);
-
-      await Share.shareXFiles(
-        [XFile(backupFile.path)],
-        text: 'نسخة احتياطية لقاعدة بيانات نظام نبراس SofT ($stamp)',
-      );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر إنشاء النسخة الاحتياطية')),
-      );
+      if (Platform.isAndroid || Platform.isIOS) {
+        await Share.shareXFiles([XFile(backupFile.path)], text: 'نسخة احتياطية - Nebras SofT Pos');
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم حفظ النسخة الاحتياطية في:\n${backupFile.path}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر إنشاء النسخة الاحتياطية: $e')),
+        );
+      }
     }
   }
 
-  Future<void> _restoreBackupFromFile() async {
-    await AppPermissionsService.ensureStoragePermissions();
-    final picked = await FilePicker.platform.pickFiles(type: FileType.any);
-    if (picked == null || picked.files.single.path == null) return;
-
-    final selectedFile = File(picked.files.single.path!);
-    if (!await selectedFile.exists()) return;
-
-    final bytes = await selectedFile.openRead(0, 16).fold<List<int>>(
-      <int>[],
-      (prev, chunk) => prev..addAll(chunk),
-    );
-    final header = ascii.decode(bytes, allowInvalid: true);
-    if (!header.startsWith('SQLite format 3')) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('الملف المختار ليس نسخة احتياطية صالحة لقاعدة البيانات (.db)'),
-        ),
-      );
-      return;
-    }
-
-    if (!mounted) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
-        child: AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'تأكيد استعادة النسخة الاحتياطية',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
-          ),
-          content: const Text(
-            'سيتم استبدال جميع البيانات الحالية بالبيانات الموجودة في ملف النسخة الاحتياطية المختار.\n\nهل أنت متأكد من المتابعة؟',
-            style: TextStyle(fontSize: 14.5, height: 1.5),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('إلغاء'),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('نعم، استعادة البيانات'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (confirmed != true) return;
-
-    setState(() => _busy = true);
+  Future<void> _restoreBackup() async {
     try {
-      final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
+      final result = await FilePicker.platform.pickFiles(type: FileType.any);
+      if (result == null || result.files.single.path == null) return;
+
+      final pickedFile = File(result.files.single.path!);
+      if (!await pickedFile.exists()) return;
+
       await DatabaseHelper.instance.closeAndResetForRestore();
-
-      final walFile = File('$dbPath-wal');
-      final shmFile = File('$dbPath-shm');
-      if (await walFile.exists()) await walFile.delete();
-      if (await shmFile.exists()) await shmFile.delete();
-
-      await selectedFile.copy(dbPath);
+      final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
+      await pickedFile.copy(dbPath);
       await DatabaseHelper.instance.database;
 
-      if (!mounted) return;
-      setState(() => _busy = false);
-
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (ctx) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            title: const Text('تمت الاستعادة بنجاح', style: TextStyle(fontWeight: FontWeight.bold)),
-            content: const Text('تمت استعادة قاعدة البيانات بنجاح. سيتم تحديث واجهة النظام الآن.'),
-            actions: [
-              FilledButton(
-                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF16A34A)),
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  Navigator.of(context).pushAndRemoveUntil(
-                    MaterialPageRoute(builder: (_) => const HomeDashboardScreen()),
-                    (route) => false,
-                  );
-                },
-                child: const Text('تحديث النظام'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('فشلت عملية استعادة النسخة الاحتياطية')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تمت استعادة النسخة الاحتياطية بنجاح')),
+        );
+        await _loadSettings();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذرت استعادة النسخة الاحتياطية: $e')),
+        );
+      }
     }
   }
 
@@ -9707,197 +5409,155 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
       child: Scaffold(
         backgroundColor: const Color(0xFFF3F4F6),
         appBar: AppBar(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text(
-            'النسخ الاحتياطي والإعدادات',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-          ),
+          title: const Text('النسخ الاحتياطي والإعدادات', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5)),
         ),
         body: _loading
             ? const Center(child: CircularProgressIndicator())
             : ListView(
                 padding: const EdgeInsets.all(14),
                 children: [
-                  // 1. قسم النسخ الاحتياطي والاستعادة
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE5E7EB)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.backup_rounded, color: Color(0xFF1545B5)),
-                            SizedBox(width: 8),
-                            Text(
-                              'النسخ الاحتياطي لقاعدة البيانات',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'احفظ نسخة احتياطية من جميع الأصناف والفواتير والحسابات وشاركها عبر واتساب أو تيليجرام أو Google Drive.',
-                          style: TextStyle(fontSize: 12.5, color: Colors.black54, height: 1.4),
-                        ),
-                        const SizedBox(height: 12),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF16A34A),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
+                  Card(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'النسخ الاحتياطي لقاعدة البيانات',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                           ),
-                          onPressed: _busy ? null : _createAndShareBackup,
-                          icon: const Icon(Icons.cloud_upload_outlined),
-                          label: const Text(
-                            'إنشاء ومشاركة نسخة احتياطية الآن',
-                            style: TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                          onPressed: _busy ? null : _restoreBackupFromFile,
-                          icon: const Icon(Icons.restore_page_outlined),
-                          label: const Text(
-                            'استعادة البيانات من ملف نسخة احتياطية (.db)',
-                            style: TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 14),
-
-                  // 2. قسم إعدادات المتجر والفاتورة الحرارية
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: const Color(0xFFE5E7EB)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Row(
-                          children: [
-                            Icon(Icons.store_mall_directory_outlined, color: Color(0xFF1545B5)),
-                            SizedBox(width: 8),
-                            Text(
-                              'إعدادات المتجر والفواتير',
-                              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: _storeNameCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'اسم المتجر / الشركة (يظهر أعلى الفاتورة)',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _storePhoneCtrl,
-                          keyboardType: TextInputType.phone,
-                          decoration: const InputDecoration(
-                            labelText: 'رقم هاتف المتجر',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _storeAddressCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'عنوان المتجر',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _currencyCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'رمز العملة',
-                                  border: OutlineInputBorder(),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: FilledButton.icon(
+                                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF1545B5)),
+                                  onPressed: _createBackup,
+                                  icon: const Icon(Icons.backup_outlined),
+                                  label: const Text('إنشاء نسخة احتياطية'),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: TextField(
-                                controller: _exchangeRateCtrl,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                decoration: const InputDecoration(
-                                  labelText: 'معامل العملة الثانية',
-                                  border: OutlineInputBorder(),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  onPressed: _restoreBackup,
+                                  icon: const Icon(Icons.restore),
+                                  label: const Text('استعادة نسخة'),
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        TextField(
-                          controller: _footerCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'رسالة تذييل الفاتورة الحرارية',
-                            border: OutlineInputBorder(),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'مقاس ورق الطابعة الحرارية:',
-                          style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-                        ),
-                        const SizedBox(height: 6),
-                        SegmentedButton(
-                          segments: const [
-                            ButtonSegment(value: '80', label: Text('ورق عريض 80mm')),
-                            ButtonSegment(value: '58', label: Text('ورق صغير 58mm')),
-                          ],
-                          selected: {_paperWidth},
-                          onSelectionChanged: (sel) => setState(() => _paperWidth = sel.first),
-                        ),
-                        const SizedBox(height: 14),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: const Color(0xFF1545B5),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                          onPressed: _busy ? null : _saveAllSettings,
-                          icon: const Icon(Icons.save_outlined),
-                          label: const Text(
-                            'حفظ الإعدادات',
-                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-
-                  const SizedBox(height: 14),
-
-                  // 3. زر إغلاق التطبيق بأمان
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFDC2626),
-                      side: const BorderSide(color: Color(0xFFDC2626)),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'إعدادات المحل والطباعة',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _storeNameCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المحل / الشركة',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _storePhoneCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم هاتف المحل',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _storeAddressCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'العنوان',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _currencyCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'رمز العملة',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: _exchangeCtrl,
+                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                  decoration: const InputDecoration(
+                                    labelText: 'سعر الصرف (اختياري)',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _footerCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'تذييل الفاتورة الحرارية',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              const Text('مقاس ورق الطابعة: ', style: TextStyle(fontWeight: FontWeight.bold)),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: const Text('80mm'),
+                                selected: _paperWidth == '80',
+                                onSelected: (_) => setState(() => _paperWidth = '80'),
+                              ),
+                              const SizedBox(width: 8),
+                              ChoiceChip(
+                                label: const Text('58mm'),
+                                selected: _paperWidth == '58',
+                                onSelected: (_) => setState(() => _paperWidth = '58'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF16A34A),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                            onPressed: _saveSettings,
+                            icon: const Icon(Icons.save_outlined),
+                            label: const Text('حفظ الإعدادات', style: TextStyle(fontSize: 15)),
+                          ),
+                        ],
+                      ),
                     ),
-                    onPressed: ForceUpdateGuardService.exitAppCompletely,
-                    icon: const Icon(Icons.exit_to_app),
-                    label: const Text('إغلاق التطبيق'),
                   ),
                 ],
               ),
@@ -9906,346 +5566,39 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
   }
 }
 
-// =============================================================================
-// بوابة التشغيل + شاشة الترحيب + واجهة طلب تسجيل الدخول وتنشيط النظام
-// =============================================================================
-
-class _CountryDialCode {
-  final String name;
-  final String flag;
-  final String dialCode;
-
-  const _CountryDialCode({
-    required this.name,
-    required this.flag,
-    required this.dialCode,
-  });
-
-  String get formattedDial => '+$dialCode';
-}
-
-const List<_CountryDialCode> _kSupportedCountries = [
-  _CountryDialCode(name: 'اليمن', flag: '🇾🇪', dialCode: '967'),
-  _CountryDialCode(name: 'السعودية', flag: '🇸🇦', dialCode: '966'),
-  _CountryDialCode(name: 'الإمارات', flag: '🇦🇪', dialCode: '971'),
-  _CountryDialCode(name: 'سلطنة عُمان', flag: '🇴🇲', dialCode: '968'),
-  _CountryDialCode(name: 'قطر', flag: '🇶🇦', dialCode: '974'),
-  _CountryDialCode(name: 'الكويت', flag: '🇰🇼', dialCode: '965'),
-  _CountryDialCode(name: 'البحرين', flag: '🇧🇭', dialCode: '973'),
-  _CountryDialCode(name: 'مصر', flag: '🇪🇬', dialCode: '20'),
-  _CountryDialCode(name: 'الأردن', flag: '🇯🇴', dialCode: '962'),
-  _CountryDialCode(name: 'العراق', flag: '🇮🇶', dialCode: '964'),
-  _CountryDialCode(name: 'سوريا', flag: '🇸🇾', dialCode: '963'),
-  _CountryDialCode(name: 'لبنان', flag: '🇱🇧', dialCode: '961'),
-  _CountryDialCode(name: 'فلسطين', flag: '🇵🇸', dialCode: '970'),
-  _CountryDialCode(name: 'السودان', flag: '🇸🇩', dialCode: '249'),
-  _CountryDialCode(name: 'ليبيا', flag: '🇱🇾', dialCode: '218'),
-  _CountryDialCode(name: 'تونس', flag: '🇹🇳', dialCode: '216'),
-  _CountryDialCode(name: 'الجزائر', flag: '🇩🇿', dialCode: '213'),
-  _CountryDialCode(name: 'المغرب', flag: '🇲🇦', dialCode: '212'),
-  _CountryDialCode(name: 'موريتانيا', flag: '🇲🇷', dialCode: '222'),
-  _CountryDialCode(name: 'الصومال', flag: '🇸🇴', dialCode: '252'),
-  _CountryDialCode(name: 'جيبوتي', flag: '🇩🇯', dialCode: '253'),
-  _CountryDialCode(name: 'تركيا', flag: '🇹🇷', dialCode: '90'),
-  _CountryDialCode(name: 'ماليزيا', flag: '🇲🇾', dialCode: '60'),
-  _CountryDialCode(name: 'إندونيسيا', flag: '🇮🇩', dialCode: '62'),
-  _CountryDialCode(name: 'الهند', flag: '🇮🇳', dialCode: '91'),
-  _CountryDialCode(name: 'الولايات المتحدة', flag: '🇺🇸', dialCode: '1'),
-  _CountryDialCode(name: 'بريطانيا', flag: '🇬🇧', dialCode: '44'),
-];
-
-class LicenseActivationService {
-  // الصق هنا المفتاح العام (Public Key) المنسوخ من تطبيق المطور
-  static const String _publicKeyBase64 = 'X8jSVCQEgtRmLiSW6M/F3vmTN233FDo8aIZB7uqOqYI=';
-
-  static Future<String> getOrCreateDeviceId() async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final existing = (settings['device_hardware_id'] ?? '').trim();
-    if (existing.isNotEmpty && existing.startsWith('NSFP-')) {
-      return existing;
-    }
-
-    final raw =
-        '${Platform.operatingSystem}_${Platform.localHostname}_${DateTime.now().microsecondsSinceEpoch}';
-    int h1 = 0x811C9DC5;
-    int h2 = 0x1545B5;
-    int h3 = 5381;
-    for (final unit in raw.codeUnits) {
-      h1 ^= unit;
-      h1 = (h1 * 0x01000193) & 0xFFFFFFFF;
-      h2 = ((h2 << 5) - h2 + unit) & 0x7FFFFFFF;
-      h3 = ((h3 << 7) ^ (h3 >> 3) ^ unit) & 0x7FFFFFFF;
-    }
-    final p1 = (h1 & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0');
-    final p2 = (h2 & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0');
-    final p3 = (h3 & 0xFFFFFF).toRadixString(16).toUpperCase().padLeft(6, '0');
-    final deviceId = 'NSFP-$p1-$p2-$p3';
-
-    await DatabaseHelper.instance.saveSetting('device_hardware_id', deviceId);
-    return deviceId;
-  }
-
-  static Future<bool> verifySerial(String deviceId, String inputSerial) async {
-    try {
-      if (_publicKeyBase64 == 'PUT_YOUR_PUBLIC_KEY_BASE64_HERE') return false;
-
-      final clean = inputSerial.trim().replaceAll(RegExp(r'\s+'), '');
-      if (!clean.toUpperCase().startsWith('NSACT-')) return false;
-
-      // الصيغة: NSACT-YYYYMMDD-Signature
-      final rest = clean.substring(6);
-      final firstDash = rest.indexOf('-');
-      if (firstDash != 8) return false;
-
-      final expiryYmd = rest.substring(0, 8);
-      final sigPart = rest.substring(9);
-      if (sigPart.isEmpty) return false;
-
-      // التحقق من تاريخ الانتهاء (00000000 يعني ترخيص دائم)
-      if (expiryYmd != '00000000') {
-        final year = int.tryParse(expiryYmd.substring(0, 4));
-        final month = int.tryParse(expiryYmd.substring(4, 6));
-        final day = int.tryParse(expiryYmd.substring(6, 8));
-        if (year == null || month == null || day == null) return false;
-        final expiryDate = DateTime(year, month, day, 23, 59, 59);
-        if (DateTime.now().isAfter(expiryDate)) return false;
-      }
-
-      final sigBytes = base64Url.decode(base64Url.normalize(sigPart));
-      if (sigBytes.length != 64) return false;
-
-      final pubKeyBytes = base64Decode(_publicKeyBase64.trim());
-      if (pubKeyBytes.length != 32) return false;
-
-      final algorithm = Ed25519();
-      final publicKey = SimplePublicKey(pubKeyBytes, type: KeyPairType.ed25519);
-      final signature = Signature(sigBytes, publicKey: publicKey);
-      final payload = '${deviceId.trim().toUpperCase()}|$expiryYmd';
-
-      return await algorithm.verify(utf8.encode(payload), signature: signature);
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<bool> isActivated() async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final flag = (settings['is_app_activated'] ?? '').trim();
-    if (flag != '1') return false;
-    final deviceId = await getOrCreateDeviceId();
-    final savedKey = (settings['activation_key'] ?? '').trim();
-    if (savedKey.isEmpty) return false;
-    return await verifySerial(deviceId, savedKey);
-  }
-
-  static Future<bool> activateWithKey(String inputKey) async {
-    final deviceId = await getOrCreateDeviceId();
-    final cleanKey = inputKey.trim();
-    final isValid = await verifySerial(deviceId, cleanKey);
-    if (isValid) {
-      await DatabaseHelper.instance.saveSetting('activation_key', cleanKey);
-      await DatabaseHelper.instance.saveSetting('is_app_activated', '1');
-      return true;
-    }
-    return false;
-  }
-}
-
-// -----------------------------------------------------------------------------
-// أيقونة التطبيق المدمجة برمجياً (NS sofT POS)
-// -----------------------------------------------------------------------------
 class NebrasAppLogoWidget extends StatelessWidget {
   final double size;
-
-  const NebrasAppLogoWidget({super.key, this.size = 86});
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(size * 0.22),
-      child: SizedBox(
-        width: size,
-        height: size,
-        child: CustomPaint(
-          painter: _NebrasAppLogoPainter(),
-        ),
-      ),
-    );
-  }
-}
-
-class _NebrasAppLogoPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final rect = Rect.fromLTWH(0, 0, w, h);
-
-    final bgPaint = Paint()
-      ..shader = const RadialGradient(
-        center: Alignment(0.0, -0.75),
-        radius: 1.25,
-        colors: [
-          Color(0xFF0A84E3),
-          Color(0xFF1545B5),
-          Color(0xFF161366),
-        ],
-        stops: [0.0, 0.55, 1.0],
-      ).createShader(rect);
-    canvas.drawRect(rect, bgPaint);
-
-    final inset = w * 0.055;
-    final borderRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(inset, inset, w - inset * 2, h - inset * 2),
-      Radius.circular(w * 0.23),
-    );
-    final borderPaint = Paint()
-      ..color = const Color(0xFFA5C8FF)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 0.016;
-    canvas.drawRRect(borderRect, borderPaint);
-
-    final nsPainter = TextPainter(
-      text: TextSpan(
-        text: 'NS',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: w * 0.44,
-          fontWeight: FontWeight.w900,
-          letterSpacing: -w * 0.015,
-          height: 1.0,
-          shadows: [
-            Shadow(
-              color: Colors.black.withAlpha(110),
-              blurRadius: w * 0.03,
-              offset: Offset(0, w * 0.018),
-            ),
-          ],
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    nsPainter.paint(canvas, Offset((w - nsPainter.width) / 2, h * 0.22));
-
-    final subPainter = TextPainter(
-      text: TextSpan(
-        text: 'sofT POS',
-        style: TextStyle(
-          color: const Color(0xFFB8D4FF),
-          fontSize: w * 0.145,
-          fontWeight: FontWeight.w800,
-          letterSpacing: w * 0.005,
-          height: 1.0,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    subPainter.paint(canvas, Offset((w - subPainter.width) / 2, h * 0.71));
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-// -----------------------------------------------------------------------------
-// الشريط المتحرك من اليمين إلى اليسار (Marquee Banner)
-// -----------------------------------------------------------------------------
-class _ArabicMarqueeBanner extends StatefulWidget {
-  final String text;
-
-  const _ArabicMarqueeBanner({required this.text});
-
-  @override
-  State<_ArabicMarqueeBanner> createState() => _ArabicMarqueeBannerState();
-}
-
-class _ArabicMarqueeBannerState extends State<_ArabicMarqueeBanner>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 15),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+  const NebrasAppLogoWidget({super.key, this.size = 64});
 
   @override
   Widget build(BuildContext context) {
-    const textStyle = TextStyle(
-      fontSize: 15.5,
-      fontWeight: FontWeight.bold,
-      color: Color(0xFFFEF08A),
-      letterSpacing: 0.2,
-    );
-
-    final tp = TextPainter(
-      text: TextSpan(text: widget.text, style: textStyle),
-      maxLines: 1,
-      textDirection: TextDirection.rtl,
-    )..layout();
-    final double textWidth = tp.width + 24;
-
     return Container(
-      height: 44,
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFF0A2463), Color(0xFF1545B5), Color(0xFF0A2463)],
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFF1545B5), Color(0xFF0D7C66)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
         ),
-        border: Border(
-          bottom: BorderSide(color: Color(0xFF38BDF8), width: 1.5),
-        ),
+        borderRadius: BorderRadius.circular(size * 0.24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x33000000),
+            blurRadius: 8,
+            offset: Offset(0, 3),
+          ),
+        ],
       ),
-      child: Directionality(
-        textDirection: TextDirection.ltr,
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final double boxWidth = constraints.maxWidth;
-            final double totalDistance = boxWidth + textWidth;
-            return AnimatedBuilder(
-              animation: _controller,
-              builder: (_, __) {
-                final double dx = boxWidth - (_controller.value * totalDistance);
-                return Stack(
-                  clipBehavior: Clip.hardEdge,
-                  children: [
-                    Positioned(
-                      left: dx,
-                      top: 0,
-                      bottom: 0,
-                      child: Center(
-                        child: Text(
-                          widget.text,
-                          textDirection: TextDirection.rtl,
-                          maxLines: 1,
-                          softWrap: false,
-                          style: textStyle,
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            );
-          },
-        ),
+      child: Icon(
+        Icons.point_of_sale_rounded,
+        color: Colors.white,
+        size: size * 0.58,
       ),
     );
   }
 }
 
-// -----------------------------------------------------------------------------
-// بوابة فحص التفعيل عند تشغيل التطبيق
-// -----------------------------------------------------------------------------
 class AppStartupGateScreen extends StatefulWidget {
   const AppStartupGateScreen({super.key});
 
@@ -10254,78 +5607,26 @@ class AppStartupGateScreen extends StatefulWidget {
 }
 
 class _AppStartupGateScreenState extends State<AppStartupGateScreen> {
-  @override
-  void initState() {
-    super.initState();
-    nebrasBotVisible.value = false;
-    _checkRoute();
-  }
-
-  Future<void> _checkRoute() async {
-    final active = await LicenseActivationService.isActivated();
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => active
-            ? const WelcomeSplashScreen()
-            : const ActivationLoginScreen(),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: Color(0xFF0D2A7A),
-      body: Center(
-        child: CircularProgressIndicator(color: Colors.white),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------------------------
-// شاشة الدخول الترحيبية بعد التنشيط (تستمر 3 ثوانٍ ثم تفتح التطبيق تلقائياً)
-// -----------------------------------------------------------------------------
-class WelcomeSplashScreen extends StatefulWidget {
-  const WelcomeSplashScreen({super.key});
-
-  @override
-  State<WelcomeSplashScreen> createState() => _WelcomeSplashScreenState();
-}
-
-class _WelcomeSplashScreenState extends State<WelcomeSplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _animCtrl;
-  late final Animation<double> _fadeAnim;
-  late final Animation<double> _scaleAnim;
+  String? _errorMsg;
 
   @override
   void initState() {
     super.initState();
-    nebrasBotVisible.value = false;
-    _animCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    );
-    _fadeAnim = CurvedAnimation(parent: _animCtrl, curve: Curves.easeIn);
-    _scaleAnim = Tween<double>(begin: 0.85, end: 1.0).animate(
-      CurvedAnimation(parent: _animCtrl, curve: Curves.easeOutBack),
-    );
-    _animCtrl.forward();
+    _bootApp();
+  }
 
-    Future.delayed(const Duration(milliseconds: 2800), () {
+  Future<void> _bootApp() async {
+    try {
+      await DatabaseHelper.instance.database;
+      await Future.delayed(const Duration(milliseconds: 500));
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const HomeDashboardScreen()),
       );
-    });
-  }
-
-  @override
-  void dispose() {
-    _animCtrl.dispose();
-    super.dispose();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMsg = e.toString());
+    }
   }
 
   @override
@@ -10333,889 +5634,48 @@ class _WelcomeSplashScreenState extends State<WelcomeSplashScreen>
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        body: Container(
-          width: double.infinity,
-          height: double.infinity,
-          decoration: const BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Color(0xFF0A2463),
-                Color(0xFF1545B5),
-                Color(0xFF0F172A),
+        backgroundColor: const Color(0xFF0F172A),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const NebrasAppLogoWidget(size: 86),
+                const SizedBox(height: 18),
+                const Text(
+                  'Nebras SofT Pos',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'النظام المحاسبي ونقاط البيع • نبراس SofT',
+                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
+                ),
+                const SizedBox(height: 24),
+                if (_errorMsg == null)
+                  const CircularProgressIndicator(color: Color(0xFF38BDF8))
+                else ...[
+                  Text(
+                    'حدث خطأ أثناء تهيئة قاعدة البيانات:\n$_errorMsg',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: () {
+                      setState(() => _errorMsg = null);
+                      _bootApp();
+                    },
+                    child: const Text('إعادة المحاولة'),
+                  ),
+                ],
               ],
             ),
-          ),
-          child: SafeArea(
-            child: FadeTransition(
-              opacity: _fadeAnim,
-              child: ScaleTransition(
-                scale: _scaleAnim,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(6),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(30),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x660EA5E9),
-                              blurRadius: 24,
-                              spreadRadius: 2,
-                            ),
-                          ],
-                        ),
-                        child: const NebrasAppLogoWidget(size: 120),
-                      ),
-                      const SizedBox(height: 28),
-                      const Text(
-                        'مرحبا بكم في نظام نبراس SofT المحاسبي المتكامل',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 22,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                          height: 1.5,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      const Text(
-                        'Nebras SofT Pos',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFFBAE6FD),
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      const SizedBox(height: 36),
-                      const SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2.8,
-                          color: Color(0xFF38BDF8),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// -----------------------------------------------------------------------------
-// واجهة طلب تسجيل الدخول وتفعيل التطبيق
-// -----------------------------------------------------------------------------
-class ActivationLoginScreen extends StatefulWidget {
-  const ActivationLoginScreen({super.key});
-
-  @override
-  State<ActivationLoginScreen> createState() => _ActivationLoginScreenState();
-}
-
-class _ActivationLoginScreenState extends State<ActivationLoginScreen> {
-  final TextEditingController _userNameCtrl = TextEditingController();
-  final TextEditingController _phoneCtrl = TextEditingController();
-  final TextEditingController _keyCtrl = TextEditingController();
-
-  _CountryDialCode _selectedCountry = _kSupportedCountries.first; // اليمن افتراضياً
-  String _deviceId = '...';
-  bool _activating = false;
-  bool _isParsingPhone = false;
-
-  static const Color _primaryNavy = Color(0xFF0D2A7A);
-
-  @override
-  void initState() {
-    super.initState();
-    nebrasBotVisible.value = false;
-    _initDeviceInfo();
-  }
-
-  @override
-  void dispose() {
-    _userNameCtrl.dispose();
-    _phoneCtrl.dispose();
-    _keyCtrl.dispose();
-    super.dispose();
-  }
-
-  String _normalizeDigits(String input) {
-    const arabicDigits = '٠١٢٣٤٥٦٧٨٩';
-    const persianDigits = '۰۱۲۳۴۵۶۷۸۹';
-    final buf = StringBuffer();
-    for (int i = 0; i < input.length; i++) {
-      final ch = input[i];
-      final arIdx = arabicDigits.indexOf(ch);
-      if (arIdx != -1) {
-        buf.write(arIdx);
-        continue;
-      }
-      final faIdx = persianDigits.indexOf(ch);
-      if (faIdx != -1) {
-        buf.write(faIdx);
-        continue;
-      }
-      buf.write(ch);
-    }
-    return buf.toString();
-  }
-
-  void _onPhoneChanged(String rawValue) {
-    if (_isParsingPhone) return;
-
-    final normalized = _normalizeDigits(rawValue);
-    final trimmed = normalized.trim();
-    final hasInternationalPrefix =
-        trimmed.startsWith('+') || trimmed.startsWith('00');
-    String digitsOnly = trimmed.replaceAll(RegExp(r'[^0-9]'), '');
-
-    if (digitsOnly.isEmpty) {
-      if (normalized != rawValue) {
-        _isParsingPhone = true;
-        _phoneCtrl.value = const TextEditingValue(text: '');
-        _isParsingPhone = false;
-      }
-      return;
-    }
-
-    if (digitsOnly.startsWith('00')) {
-      digitsOnly = digitsOnly.substring(2);
-    }
-
-    final sortedCountries = List<_CountryDialCode>.from(_kSupportedCountries)
-      ..sort((a, b) => b.dialCode.length.compareTo(a.dialCode.length));
-
-    _CountryDialCode? detectedCountry;
-    String localNumber = digitsOnly;
-
-    for (final c in sortedCountries) {
-      if (digitsOnly.startsWith(c.dialCode)) {
-        final rest = digitsOnly.substring(c.dialCode.length);
-        if (hasInternationalPrefix ? rest.isNotEmpty : rest.length >= 7) {
-          detectedCountry = c;
-          localNumber = rest.replaceFirst(RegExp(r'^0+'), '');
-          break;
-        }
-      }
-    }
-
-    if (detectedCountry == null) {
-      final noLeadingZero = digitsOnly.replaceFirst(RegExp(r'^0+'), '');
-      if (noLeadingZero.length == 9 &&
-          RegExp(r'^(70|71|73|77|78)\d{7}$').hasMatch(noLeadingZero)) {
-        detectedCountry = _kSupportedCountries.first; // اليمن +967
-        localNumber = noLeadingZero;
-      } else if (digitsOnly.startsWith('05') && digitsOnly.length == 10) {
-        localNumber = noLeadingZero;
-      }
-    }
-
-    if (detectedCountry != null &&
-        detectedCountry.dialCode != _selectedCountry.dialCode) {
-      setState(() {
-        _selectedCountry = detectedCountry!;
-      });
-    }
-
-    if (localNumber != rawValue) {
-      _isParsingPhone = true;
-      _phoneCtrl.value = TextEditingValue(
-        text: localNumber,
-        selection: TextSelection.collapsed(offset: localNumber.length),
-      );
-      _isParsingPhone = false;
-    }
-  }
-
-  String get _fullInternationalPhone {
-    final local = _normalizeDigits(_phoneCtrl.text)
-        .replaceAll(RegExp(r'[^0-9]'), '')
-        .replaceFirst(RegExp(r'^0+'), '');
-    if (local.isEmpty) return '';
-    return '${_selectedCountry.formattedDial} $local';
-  }
-
-  bool _isValidName(String name) {
-    final cleaned = name.trim();
-    if (cleaned.length < 2) return false;
-    return RegExp(r'^[\u0600-\u06FFa-zA-Z\s]+$').hasMatch(cleaned);
-  }
-
-  Future<void> _initDeviceInfo() async {
-    final id = await LicenseActivationService.getOrCreateDeviceId();
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    if (!mounted) return;
-    setState(() {
-      _deviceId = id;
-      final store = (settings['store_name'] ?? '').trim();
-      if (store.isNotEmpty && store != 'نبراس SofT' && _isValidName(store)) {
-        _userNameCtrl.text = store;
-      }
-      final savedPhone = (settings['store_phone'] ?? '').trim();
-      if (savedPhone.isNotEmpty) {
-        _onPhoneChanged(savedPhone);
-        if (_phoneCtrl.text.isEmpty) {
-          _phoneCtrl.text = savedPhone;
-        }
-      }
-    });
-  }
-
-  Future<void> _openCountryPickerDialog() async {
-    String searchQuery = '';
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final filtered = _kSupportedCountries.where((c) {
-            if (searchQuery.trim().isEmpty) return true;
-            final q = searchQuery.trim().toLowerCase();
-            return c.name.toLowerCase().contains(q) ||
-                c.dialCode.contains(q) ||
-                c.formattedDial.contains(q);
-          }).toList();
-
-          return Directionality(
-            textDirection: TextDirection.rtl,
-            child: AlertDialog(
-              backgroundColor: Colors.white,
-              surfaceTintColor: Colors.white,
-              title: const Text(
-                'اختر الدولة ومفتاح الاتصال',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
-              ),
-              content: SizedBox(
-                width: double.maxFinite,
-                height: 360,
-                child: Column(
-                  children: [
-                    TextField(
-                      onChanged: (v) => setDialogState(() => searchQuery = v),
-                      decoration: InputDecoration(
-                        hintText: 'ابحث باسم الدولة أو المفتاح (مثلاً: 967)...',
-                        prefixIcon: const Icon(Icons.search, size: 20),
-                        isDense: true,
-                        filled: true,
-                        fillColor: const Color(0xFFF3F4F6),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: ListView.separated(
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (_, idx) {
-                          final country = filtered[idx];
-                          final isSelected =
-                              country.dialCode == _selectedCountry.dialCode;
-                          return ListTile(
-                            dense: true,
-                            leading: Text(
-                              country.flag,
-                              style: const TextStyle(fontSize: 24),
-                            ),
-                            title: Text(
-                              country.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14.5,
-                              ),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Directionality(
-                                  textDirection: TextDirection.ltr,
-                                  child: Text(
-                                    country.formattedDial,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14,
-                                      color: _primaryNavy,
-                                    ),
-                                  ),
-                                ),
-                                if (isSelected) ...[
-                                  const SizedBox(width: 6),
-                                  const Icon(
-                                    Icons.check_circle,
-                                    color: Color(0xFF16A34A),
-                                    size: 19,
-                                  ),
-                                ],
-                              ],
-                            ),
-                            onTap: () {
-                              setState(() => _selectedCountry = country);
-                              Navigator.of(ctx).pop();
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  String _buildDeveloperRequestMessage(String name, String fullPhone) {
-    return 'السلام عليكم أستاذ أبو نبراس أحمد البدوي، أرجو تفعيل النظام المحاسبي Nebras SofT Pos.\n'
-        '• الاسم: $name\n'
-        '• الدولة: ${_selectedCountry.flag} ${_selectedCountry.name}\n'
-        '• رقم الهاتف: $fullPhone\n'
-        '• معرّف الجهاز: $_deviceId';
-  }
-
-  bool _validateBeforeSending() {
-    final name = _userNameCtrl.text.trim();
-    final fullPhone = _fullInternationalPhone;
-
-    if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFFDC2626),
-          content: Text('يرجى كتابة الاسم أولاً (بالحروف العربية أو الإنجليزية فقط).'),
-        ),
-      );
-      return false;
-    }
-    if (!_isValidName(name)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFFDC2626),
-          content: Text('الاسم يجب أن يحتوي على حروف عربية أو إنجليزية فقط بدون أرقام أو رموز.'),
-        ),
-      );
-      return false;
-    }
-    if (fullPhone.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFFDC2626),
-          content: Text('يرجى إدخال رقم الهاتف أولاً قبل الإرسال للمطور.'),
-        ),
-      );
-      return false;
-    }
-    return true;
-  }
-
-  Future<void> _sendToDeveloperWhatsApp() async {
-    if (!_validateBeforeSending()) return;
-    final msg = _buildDeveloperRequestMessage(
-      _userNameCtrl.text.trim(),
-      _fullInternationalPhone,
-    );
-    final encoded = Uri.encodeComponent(msg);
-    final waUri = Uri.parse('whatsapp://send?phone=967735114406&text=$encoded');
-    final webUri =
-        Uri.parse('https://api.whatsapp.com/send?phone=967735114406&text=$encoded');
-    try {
-      if (!await launchUrl(waUri, mode: LaunchMode.externalApplication)) {
-        await launchUrl(webUri, mode: LaunchMode.externalApplication);
-      }
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تعذر فتح تطبيق واتساب، تأكد من تثبيته على الهاتف')),
-      );
-    }
-  }
-
-  Future<void> _sendToDeveloperTelegram() async {
-    if (!_validateBeforeSending()) return;
-    final msg = _buildDeveloperRequestMessage(
-      _userNameCtrl.text.trim(),
-      _fullInternationalPhone,
-    );
-    await Clipboard.setData(ClipboardData(text: msg));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFF0284C7),
-          content: Text('تم نسخ بياناتك ومعرّف الجهاز — الصق الرسالة وأرسلها للمطور في تليجرام'),
-        ),
-      );
-    }
-    final uri = Uri.parse('https://t.me/softnebras');
-    try {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('حساب المطور على تليجرام: @softnebras')),
-      );
-    }
-  }
-
-  Future<void> _pasteSerialFromClipboard() async {
-    final data = await Clipboard.getData(Clipboard.kTextPlain);
-    final text = (data?.text ?? '').trim();
-    if (text.isNotEmpty) {
-      setState(() => _keyCtrl.text = text);
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('الحافظة فارغة')),
-      );
-    }
-  }
-
-  Future<void> _submitActivation() async {
-    if (!_validateBeforeSending()) return;
-
-    final serial = _keyCtrl.text.trim();
-    if (serial.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFFDC2626),
-          content: Text('يرجى لصق مفتاح التنشيط أو السريال المرسل من المطور أولاً'),
-        ),
-      );
-      return;
-    }
-
-    setState(() => _activating = true);
-    final isValid = await LicenseActivationService.activateWithKey(serial);
-    if (!mounted) return;
-    setState(() => _activating = false);
-
-    if (isValid) {
-      await DatabaseHelper.instance
-          .saveSetting('store_name', _userNameCtrl.text.trim());
-      await DatabaseHelper.instance
-          .saveSetting('store_phone', _fullInternationalPhone);
-      if (!mounted) return;
-      // الانتقال إلى شاشة الدخول الترحيبية لمدة 3 ثوانٍ ثم فتح البرنامج
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const WelcomeSplashScreen()),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFFDC2626),
-          content: Text(
-            'مفتاح التنشيط غير صحيح لمعرّف الجهاز هذا، تأكد من السريال أو راسل المطور أبو نبراس',
-          ),
-        ),
-      );
-    }
-  }
-
-  InputDecoration _fieldDecoration({
-    required String label,
-    required IconData icon,
-    String? helperText,
-    Widget? suffixIcon,
-  }) {
-    return InputDecoration(
-      labelText: label,
-      helperText: helperText,
-      helperStyle: const TextStyle(
-        color: Color(0xFF047857),
-        fontWeight: FontWeight.w600,
-        fontSize: 12,
-      ),
-      labelStyle: const TextStyle(color: Color(0xFF4B5563), fontSize: 14.5),
-      prefixIcon: Icon(icon, color: const Color(0xFF4B5563), size: 22),
-      suffixIcon: suffixIcon,
-      filled: true,
-      fillColor: const Color(0xFFF3F4F6),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: Color(0xFF9CA3AF), width: 1.1),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
-        borderSide: const BorderSide(color: _primaryNavy, width: 1.8),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFECEFF3),
-        appBar: AppBar(
-          backgroundColor: _primaryNavy,
-          foregroundColor: Colors.white,
-          centerTitle: true,
-          elevation: 0,
-          automaticallyImplyLeading: false,
-          title: const Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              NebrasAppLogoWidget(size: 32),
-              SizedBox(width: 10),
-              Text(
-                'تسجيل الدخول وتفعيل التطبيق',
-                style: TextStyle(
-                  fontSize: 18.5,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
-        body: SafeArea(
-          child: Column(
-            children: [
-              // الشريط المتحرك في أعلى الصفحة من اليمين إلى اليسار
-              const _ArabicMarqueeBanner(
-                text:
-                    'مرحبا بك عزيزنا المستخدم ، نرجو كتابة البيانات كما هو مطلوب منك ، وإرسالها للمطور / ابو نبراس أحمد البدوي ، ليتم تفعيل النظام المحاسبي بنجاح',
-              ),
-
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // =======================================================
-                      // البطاقة الأولى: الاسم + الدولة والهاتف + معرف الجهاز + الإرسال
-                      // =======================================================
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF7F8FA),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: const Color(0xFFE5E7EB)),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x0D000000),
-                              blurRadius: 8,
-                              offset: Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Text(
-                              'بيانات المستخدم',
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                fontSize: 16.5,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF1F2937),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-
-                            // أولاً: الاسم (حروف عربية أو إنجليزية فقط)
-                            TextField(
-                              controller: _userNameCtrl,
-                              textInputAction: TextInputAction.next,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.allow(
-                                  RegExp(r'[\u0600-\u06FFa-zA-Z\s]'),
-                                ),
-                              ],
-                              decoration: _fieldDecoration(
-                                label: 'الاسم الكامل (حروف عربية أو إنجليزية فقط) *',
-                                icon: Icons.person_outline_rounded,
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-
-                            // ثانياً: مفتاح وشعار الدولة + رقم الهاتف
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _phoneCtrl,
-                                    keyboardType: TextInputType.phone,
-                                    textInputAction: TextInputAction.next,
-                                    onChanged: _onPhoneChanged,
-                                    decoration: _fieldDecoration(
-                                      label: 'رقم الهاتف *',
-                                      icon: Icons.smartphone_rounded,
-                                      helperText:
-                                          'الدولة: ${_selectedCountry.flag} ${_selectedCountry.name}',
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                InkWell(
-                                  onTap: _openCountryPickerDialog,
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Container(
-                                    height: 52,
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFF3F4F6),
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: const Color(0xFF9CA3AF),
-                                        width: 1.1,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          _selectedCountry.flag,
-                                          style: const TextStyle(fontSize: 22),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Directionality(
-                                          textDirection: TextDirection.ltr,
-                                          child: Text(
-                                            _selectedCountry.formattedDial,
-                                            style: const TextStyle(
-                                              fontSize: 14.5,
-                                              fontWeight: FontWeight.bold,
-                                              color: _primaryNavy,
-                                            ),
-                                          ),
-                                        ),
-                                        const Icon(
-                                          Icons.arrow_drop_down_rounded,
-                                          color: Color(0xFF4B5563),
-                                          size: 22,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 16),
-
-                            // ثالثاً: معرّف الجهاز
-                            const Text(
-                              'معرّف الجهاز (Device ID)',
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF1F2937),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 13,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF3F4F6),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFD1D5DB)),
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: SelectableText(
-                                      _deviceId,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        fontSize: 15.5,
-                                        fontWeight: FontWeight.bold,
-                                        letterSpacing: 0.6,
-                                        color: Color(0xFF111827),
-                                      ),
-                                    ),
-                                  ),
-                                  InkWell(
-                                    onTap: () {
-                                      Clipboard.setData(
-                                          ClipboardData(text: _deviceId));
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                            content: Text('تم نسخ معرّف الجهاز')),
-                                      );
-                                    },
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: const Padding(
-                                      padding: EdgeInsets.all(4),
-                                      child: Icon(
-                                        Icons.copy_rounded,
-                                        color: _primaryNavy,
-                                        size: 23,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-
-                            // رابعاً: خيار إرسال المعلومات للمطور واتساب أو تليجرام
-                            const Text(
-                              'إرسال البيانات ومعرّف الجهاز للمطور:',
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF374151),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF16A34A),
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 12),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(28),
-                                      ),
-                                    ),
-                                    onPressed: _sendToDeveloperWhatsApp,
-                                    icon: const Icon(Icons.chat_rounded, size: 19),
-                                    label: const Text(
-                                      'واتساب',
-                                      style: TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF0284C7),
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 12),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(28),
-                                      ),
-                                    ),
-                                    onPressed: _sendToDeveloperTelegram,
-                                    icon: const Icon(Icons.send_rounded, size: 19),
-                                    label: const Text(
-                                      'تليجرام',
-                                      style: TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // =======================================================
-                      // البطاقة الثانية: لصق مفتاح التنشيط أو السريال + زر الدخول
-                      // =======================================================
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF7F8FA),
-                          borderRadius: BorderRadius.circular(18),
-                          border: Border.all(color: const Color(0xFFE5E7EB)),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x0D000000),
-                              blurRadius: 8,
-                              offset: Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Text(
-                              'مفتاح التنشيط أو السريال المرسل من المطور',
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                fontSize: 15.5,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF1F2937),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-
-                            // خامساً: خانة لصق مفتاح التنشيط / السريال
-                            TextField(
-                              controller: _keyCtrl,
-                              textInputAction: TextInputAction.done,
-                              onSubmitted: (_) => _submitActivation(),
-                              decoration: _fieldDecoration(
-                                label: 'الصق مفتاح التنشيط أو السريال هنا *',
-                                icon: Icons.vpn_key_outlined,
-                                suffixIcon: IconButton(
-                                  tooltip: 'لصق من الحافظة',
-                                  icon: const Icon(
-                                    Icons.content_paste_rounded,
-                                    color: _primaryNavy,
-                                  ),
-                                  onPressed: _pasteSerialFromClipboard,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 18),
-
-                            // زر التفعيل والدخول
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: _primaryNavy,
-                                foregroundColor: Colors.white,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 14),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(30),
-                                ),
-                              ),
-                              onPressed: _activating ? null : _submitActivation,
-                              icon: const Icon(
-                                Icons.verified_user_rounded,
-                                size: 22,
-                              ),
-                              label: Text(
-                                _activating
-                                    ? 'جاري التحقق من السريال...'
-                                    : 'تفعيل ودخول التطبيق',
-                                style: const TextStyle(
-                                  fontSize: 16.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
       ),
