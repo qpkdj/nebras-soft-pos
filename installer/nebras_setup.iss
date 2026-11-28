@@ -11,7 +11,9 @@ DefaultDirName={autopf}\Nebras SofT Pos
 DefaultGroupName=Nebras SofT Pos
 OutputDir=..\output
 OutputBaseFilename=Nebras_SofT_Pos_Setup
+#if FileExists("..\assets\app_icon.ico")
 SetupIconFile=..\assets\app_icon.ico
+#endif
 UninstallDisplayIcon={app}\{#AppExeName}
 Compression=lzma2
 SolidCompression=yes
