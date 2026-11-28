@@ -24,6 +24,16 @@ jobs:
           flutter config --enable-windows-desktop
           if (!(Test-Path "windows")) { flutter create --platforms=windows . }
 
+      - name: Apply Custom Windows App Icon
+        shell: pwsh
+        run: |
+          if (Test-Path "assets/app_icon.ico") {
+            Copy-Item "assets/app_icon.ico" "windows/runner/resources/app_icon.ico" -Force
+            Write-Host "Custom app_icon.ico applied successfully."
+          } else {
+            Write-Warning "assets/app_icon.ico not found! Using default Flutter icon."
+          }
+
       - name: Install Dependencies
         run: flutter pub get
 
