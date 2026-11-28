@@ -1,0 +1,65 @@
+name: Build Nebras SofT Pos (Windows Setup)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Enable Windows Desktop Support
+        run: |
+          flutter config --enable-windows-desktop
+          if (!(Test-Path "windows")) { flutter create --platforms=windows . }
+
+      - name: Apply Custom Windows App Icon
+        shell: pwsh
+        run: |
+          $srcIcon = "assets/app_icon.ico"
+          $dstIcon = "windows/runner/resources/app_icon.ico"
+          if (Test-Path $srcIcon) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $dstIcon) | Out-Null
+            Copy-Item $srcIcon $dstIcon -Force
+            $size = (Get-Item $srcIcon).Length
+            Write-Host "Applied custom app_icon.ico ($size bytes) to $dstIcon"
+          } else {
+            Write-Warning "assets/app_icon.ico not found; keeping default icon."
+          }
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Build Windows Release
+        run: flutter build windows --release
+
+      - name: Build Single EXE Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $exeFile = Get-ChildItem -Path "build/windows/x64/runner/Release" -Filter "*.exe" | Select-Object -First 1
+          if (-not $exeFile) { throw "No .exe file found in Release folder!" }
+          $exeName = $exeFile.Name
+          Write-Host "Detected executable: $exeName"
+
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y
+          }
+          & $iscc "/DAppExeName=$exeName" "installer\nebras_setup.iss"
+
+      - name: Upload Windows Setup EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Nebras_SofT_Pos_Setup_Windows
+          path: output/Nebras_SofT_Pos_Setup.exe
