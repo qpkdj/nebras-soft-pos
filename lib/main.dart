@@ -5573,6 +5573,34 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
+      // 1) إذا كان السريال أوفلاين (NSACT-) نتحقق منه محلياً، وإلا نتحقق عبر السيرفر
+      if (!entered.startsWith('NSACT-')) {
+        final onlineRes = await OnlineActivationService.activateOnline(
+          licenseKey: entered,
+          deviceId: _deviceId,
+          ownerName: _nameCtrl.text.trim(),
+          ownerPhone: '${_selectedCountry.dialCode}${_phoneCtrl.text.trim()}',
+        );
+        if (onlineRes.ok) {
+          if (_nameCtrl.text.trim().isNotEmpty) {
+            await DatabaseHelper.instance.saveSetting('owner_name', _nameCtrl.text.trim());
+          }
+          if (!mounted) return;
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute(builder: (_) => const HomeDashboardScreen()),
+          );
+          return;
+        } else {
+          if (!mounted) return;
+          setState(() {
+            _errorText = onlineRes.message;
+            _verifying = false;
+          });
+          return;
+        }
+      }
+
+      // 2) التحقق الأوفلاين عبر Ed25519
       final isValid = await _verifyEd25519Serial(entered);
       if (isValid) {
         await DatabaseHelper.instance.saveSetting('is_activated', '1');
@@ -5599,7 +5627,6 @@ class _LoginScreenState extends State<LoginScreen> {
       });
     }
   }
-
   @override
   Widget build(BuildContext context) {
     return Directionality(
