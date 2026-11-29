@@ -5411,7 +5411,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<bool> _verifyEd25519Serial(String serialInput) async {
+ Future<bool> _verifyEd25519Serial(String serialInput) async {
     final cleanSerial = serialInput.trim();
     if (cleanSerial.isEmpty) return false;
 
@@ -5419,6 +5419,56 @@ class _LoginScreenState extends State<LoginScreen> {
     final publicKey = SimplePublicKey(pubKeyBytes, type: KeyPairType.ed25519);
     final algorithm = Ed25519();
 
+    // 1) دعم صيغة مولّد نبراس: NSACT-YYYYMMDD-SIGNATURE
+    if (cleanSerial.startsWith('NSACT-')) {
+      final firstDash = cleanSerial.indexOf('-');
+      final secondDash = cleanSerial.indexOf('-', firstDash + 1);
+      if (secondDash > firstDash) {
+        final expiryStr = cleanSerial.substring(firstDash + 1, secondDash).trim();
+        final sigPart = cleanSerial.substring(secondDash + 1).trim();
+
+        // التحقق من تاريخ الانتهاء (00000000 = دائم)
+        if (expiryStr != '00000000' && expiryStr.length == 8) {
+          final y = int.tryParse(expiryStr.substring(0, 4));
+          final m = int.tryParse(expiryStr.substring(4, 6));
+          final d = int.tryParse(expiryStr.substring(6, 8));
+          if (y == null || m == null || d == null) return false;
+          final expDate = DateTime(y, m, d, 23, 59, 59);
+          if (DateTime.now().isAfter(expDate)) return false;
+        }
+
+        final sigBytes = _tryDecodeBase64(sigPart);
+        if (sigBytes != null && sigBytes.length == 64) {
+          final sig = Signature(sigBytes, publicKey: publicKey);
+          final dev = _deviceId.trim();
+          final devUpper = dev.toUpperCase();
+
+          final candidates = <String>[
+            '$dev|$expiryStr',
+            '$devUpper|$expiryStr',
+            'NSACT|$dev|$expiryStr',
+            'NSACT|$devUpper|$expiryStr',
+            '$dev-$expiryStr',
+            '$devUpper-$expiryStr',
+            'NSACT-$expiryStr-$dev',
+            'NSACT-$expiryStr-$devUpper',
+            '$dev:$expiryStr',
+            '$expiryStr|$dev',
+            dev,
+            devUpper,
+          ];
+
+          for (final msg in candidates) {
+            if (await algorithm.verify(utf8.encode(msg), signature: sig)) {
+              await DatabaseHelper.instance.saveSetting('license_expiry', expiryStr);
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    // 2) دعم صيغة payload.signature أو التوقيع المباشر
     if (cleanSerial.contains('.')) {
       final parts = cleanSerial.split('.');
       if (parts.length == 2) {
@@ -5457,7 +5507,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
     return false;
   }
-
   Future<void> _verifyAndActivate() async {
     final entered = _serialCtrl.text.trim();
     if (entered.isEmpty) {
