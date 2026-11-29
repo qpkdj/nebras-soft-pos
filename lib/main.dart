@@ -5276,6 +5276,59 @@ class _ScrollingTickerBarState extends State<_ScrollingTickerBar> {
   }
 }
 
+class OnlineActivationService {
+  static const String _apiUrl =
+      'https://nebras-pos-api.nebras779469850.workers.dev/api/activate';
+
+  static Future<({bool ok, String message, String? expiresAt})> activateOnline({
+    required String licenseKey,
+    required String deviceId,
+    required String ownerName,
+    required String ownerPhone,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    try {
+      final request = await client.postUrl(Uri.parse(_apiUrl));
+      request.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/json; charset=utf-8',
+      );
+      request.add(utf8.encode(jsonEncode({
+        'license_key': licenseKey.trim(),
+        'device_id': deviceId.trim(),
+        'owner_name': ownerName.trim(),
+        'owner_phone': ownerPhone.trim(),
+        'platform': Platform.isWindows ? 'windows' : 'android',
+      })));
+
+      final response = await request.close().timeout(const Duration(seconds: 15));
+      final body = await response.transform(utf8.decoder).join();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      if (response.statusCode == 200 && data['status'] == 'valid') {
+        final expiresAt = (data['expires_at'] ?? '00000000').toString();
+        await DatabaseHelper.instance.saveSetting('is_activated', '1');
+        await DatabaseHelper.instance.saveSetting('activation_serial', licenseKey.trim());
+        await DatabaseHelper.instance.saveSetting('license_expiry', expiresAt);
+        return (ok: true, message: 'تم التفعيل بنجاح عبر السيرفر', expiresAt: expiresAt);
+      }
+
+      return (
+        ok: false,
+        message: (data['message'] ?? 'السريال غير صالح أو مستخدم على جهاز آخر').toString(),
+        expiresAt: null,
+      );
+    } on SocketException {
+      return (ok: false, message: 'لا يوجد اتصال بالإنترنت، تحقق من الشبكة', expiresAt: null);
+    } on TimeoutException {
+      return (ok: false, message: 'انتهت مهلة الاتصال بالسيرفر، حاول مجدداً', expiresAt: null);
+    } catch (e) {
+      return (ok: false, message: 'خطأ في الاتصال بالسيرفر: $e', expiresAt: null);
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
