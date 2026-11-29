@@ -1,5 +1,5 @@
 // =============================================================================
-// ملف lib/main.dart — الجزء 1: الاستيرادات، التهيئة، الأذونات، ومحرك قاعدة البيانات
+// ملف lib/main.dart — الجزء (1 من 10)
 // =============================================================================
 
 import 'dart:async';
@@ -42,7 +42,7 @@ Future<void> main() async {
     databaseFactory = databaseFactoryFfi;
   }
 
-  // تثبيت الاتجاه العمودي على الجوال فقط (وليس على الحاسوب)
+  // تثبيت الاتجاه العمودي على الجوال فقط
   if (Platform.isAndroid || Platform.isIOS) {
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.portraitUp,
@@ -230,6 +230,9 @@ class CsvExportService {
     return '"$cleaned"';
   }
 }
+// =============================================================================
+// ملف lib/main.dart — الجزء (2 من 10): قاعدة البيانات SQLite
+// =============================================================================
 
 class DatabaseHelper {
   DatabaseHelper._internal();
@@ -771,7 +774,7 @@ class DatabaseHelper {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء 2: قارئ الباركود بالكاميرا والطباعة الحرارية
+// ملف lib/main.dart — الجزء (3 من 10): قارئ الباركود بالكاميرا
 // =============================================================================
 
 class BarcodeScannerScreen extends StatefulWidget {
@@ -1122,6 +1125,9 @@ class _NsScannerViewfinderPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
+// =============================================================================
+// ملف lib/main.dart — الجزء (4 من 10): خدمة الطباعة الحرارية والفواتير والسندات
+// =============================================================================
 
 class ThermalPrintService {
   static String _escapeHtml(String input) {
@@ -1261,7 +1267,9 @@ class ThermalPrintService {
     </head>
     <body>
       <div class="center">
-        <div class="store">$storeName</div>${storeAddress.isNotEmpty ? '<div class="sub">$storeAddress</div>' : ''}${storePhone.isNotEmpty ? '<div class="sub">هاتف: $storePhone</div>' : ''}
+        <div class="store">$storeName</div>
+        ${storeAddress.isNotEmpty ? '<div class="sub">$storeAddress</div>' : ''}
+        ${storePhone.isNotEmpty ? '<div class="sub">هاتف: $storePhone</div>' : ''}
       </div>
 
       <div class="badge">$invTitle</div>
@@ -1287,11 +1295,13 @@ class ThermalPrintService {
       </table>
 
       <div class="totals">
-        <div>المجموع الفرعي: <strong>${subtotal.toStringAsFixed(2)}$currency</strong></div>
-        ${discount > 0 ? '<div>الخصم: <strong>${discount.toStringAsFixed(2)} $currency</strong></div>' : ''}${tax > 0 ? '<div>الضريبة: <strong>${tax.toStringAsFixed(2)}$currency</strong></div>' : ''}
-        <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)}$currency</div>
-        <div>المدفوع: <strong>${paid.toStringAsFixed(2)}$currency</strong></div>
-        <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)} $currency</strong></div>${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
+        <div>المجموع الفرعي: <strong>${subtotal.toStringAsFixed(2)} $currency</strong></div>
+        ${discount > 0 ? '<div>الخصم: <strong>${discount.toStringAsFixed(2)} $currency</strong></div>' : ''}
+        ${tax > 0 ? '<div>الضريبة: <strong>${tax.toStringAsFixed(2)} $currency</strong></div>' : ''}
+        <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)} $currency</div>
+        <div>المدفوع: <strong>${paid.toStringAsFixed(2)} $currency</strong></div>
+        <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)} $currency</strong></div>
+        ${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
       </div>
 
       <div class="footer">
@@ -1371,7 +1381,8 @@ class ThermalPrintService {
       <div class="title">${_escapeHtml(title)}</div>
       <div>التاريخ: $formattedDate</div>
       <div>${_escapeHtml(partyLabel)}: <strong>${_escapeHtml(partyName)}</strong></div>
-      <div class="amount-box">المبلغ: ${amount.toStringAsFixed(2)} $currency</div>${remainingBalance != null ? '<div>الرصيد المتبقي: <strong>${remainingBalance.toStringAsFixed(2)}$currency</strong></div>' : ''}
+      <div class="amount-box">المبلغ: ${amount.toStringAsFixed(2)} $currency</div>
+      ${remainingBalance != null ? '<div>الرصيد المتبقي: <strong>${remainingBalance.toStringAsFixed(2)} $currency</strong></div>' : ''}
       ${notes.trim().isNotEmpty ? '<div>البيان: ${_escapeHtml(notes.trim())}</div>' : ''}
       <div class="center" style="margin-top:12px;border-top:1px dashed #000;padding-top:6px;font-size:11px;">
         Nebras SofT Pos
@@ -1388,7 +1399,7 @@ class ThermalPrintService {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء 3: الواجهة الرئيسية المتجاوبة (جوال + قائمة جانبية للحاسوب)
+// ملف lib/main.dart — الجزء (5 من 10): الواجهة الرئيسية المتجاوبة (جوال + حاسوب)
 // =============================================================================
 
 class HomeDashboardScreen extends StatefulWidget {
@@ -1952,7 +1963,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء 4: شاشة المبيعات المتجاوبة (كاشير بنصفين للحاسوب + جوال + اختصارات)
+// ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (الكاشير)
 // =============================================================================
 
 class SalesScreen extends StatefulWidget {
@@ -3236,7 +3247,7 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء 5: شاشة المشتريات والتوريد (PurchasesScreen)
+// ملف lib/main.dart — الجزء (7 من 10): شاشة المشتريات والتوريد (PurchasesScreen)
 // =============================================================================
 
 class PurchasesScreen extends StatefulWidget {
@@ -3862,7 +3873,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء 6: المخزون، العملاء والموردين، والصندوق والمصاريف
+// ملف lib/main.dart — الجزء (8 من 10): شاشة إدارة المخزون والأصناف (InventoryScreen)
 // =============================================================================
 
 class InventoryScreen extends StatefulWidget {
@@ -4250,7 +4261,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   style: const TextStyle(fontWeight: FontWeight.bold),
                                 ),
                                 subtitle: Text(
-                                  'شراء: ${cost.toStringAsFixed(1)} | بيع: ${sale.toStringAsFixed(1)}$_currencySymbol'
+                                  'شراء: ${cost.toStringAsFixed(1)} | بيع: ${sale.toStringAsFixed(1)} $_currencySymbol'
                                   '${(prod['barcode'] ?? '').toString().isNotEmpty ? ' • باركود: ${prod['barcode']}' : ''}',
                                   style: const TextStyle(fontSize: 12.5),
                                 ),
@@ -4276,6 +4287,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 }
+// =============================================================================
+// ملف lib/main.dart — الجزء (9 من 10): العملاء والموردين والصندوق والمصاريف
+// =============================================================================
 
 class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
@@ -4486,7 +4500,7 @@ class _ContactsScreenState extends State<ContactsScreen> with SingleTickerProvid
               ),
             ),
             title: Text((c['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text('هاتف: ${(c['phone'] ?? '-').toString()} • الرصيد: ${bal.toStringAsFixed(2)}$_currencySymbol'),
+            subtitle: Text('هاتف: ${(c['phone'] ?? '-').toString()} • الرصيد: ${bal.toStringAsFixed(2)} $_currencySymbol'),
             trailing: FilledButton.tonal(
               onPressed: () => _recordPaymentDialog(c),
               child: Text(type == 'customer' ? 'سند قبض' : 'سند صرف'),
@@ -4646,7 +4660,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
                   const Text('الرصيد النقدي الحالي في الصندوق', style: TextStyle(color: Colors.white70, fontSize: 13)),
                   const SizedBox(height: 4),
                   Text(
-                    '${_cashBalance.toStringAsFixed(2)}$_currencySymbol',
+                    '${_cashBalance.toStringAsFixed(2)} $_currencySymbol',
                     style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 10),
@@ -4709,7 +4723,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
                                 title: Text((t['category'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
                                 subtitle: Text('${t['description'] ?? ''}\n$dateText', style: const TextStyle(fontSize: 12)),
                                 trailing: Text(
-                                  '${isIn ? '+' : '-'}${amt.toStringAsFixed(2)}$_currencySymbol',
+                                  '${isIn ? '+' : '-'}${amt.toStringAsFixed(2)} $_currencySymbol',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: isIn ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
@@ -4727,7 +4741,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء 7 (الأخير): التقارير، الإعدادات، الشعار، وواجهة التفعيل
+// ملف lib/main.dart — الجزء (10 من 10): التقارير، الإعدادات، وواجهة التفعيل (NSFP-)
 // =============================================================================
 
 class ReportsScreen extends StatefulWidget {
@@ -5318,6 +5332,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _loadOrCreateDeviceId() async {
     final settings = await DatabaseHelper.instance.getSettingsMap();
     String id = (settings['device_hardware_id'] ?? '').trim();
+
     if (id.isEmpty) {
       final raw =
           '${Platform.operatingSystem}-${Platform.localHostname}-${DateTime.now().millisecondsSinceEpoch}';
@@ -5326,9 +5341,14 @@ class _LoginScreenState extends State<LoginScreen> {
           .take(6)
           .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
           .join();
-      id = 'NS-${hex.substring(0, 4)}-${hex.substring(4, 8)}-${hex.substring(8, 12)}';
+      id = 'NSFP-${hex.substring(0, 4)}-${hex.substring(4, 8)}-${hex.substring(8, 12)}';
+      await DatabaseHelper.instance.saveSetting('device_hardware_id', id);
+    } else if (!id.startsWith('NSFP-')) {
+      // تحويل أي بصمة قديمة تبدأ بـ NS- إلى NSFP- تلقائياً
+      id = id.startsWith('NS-') ? id.replaceFirst('NS-', 'NSFP-') : 'NSFP-$id';
       await DatabaseHelper.instance.saveSetting('device_hardware_id', id);
     }
+
     if (!mounted) return;
     setState(() {
       _deviceId = id;
@@ -5416,7 +5436,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
           if (okRaw) {
             final payloadText = utf8.decode(payloadBytes, allowMalformed: true);
-            if (payloadText.contains(_deviceId) || !payloadText.contains('NS-')) {
+            if (payloadText.contains(_deviceId) || !payloadText.contains('NSFP-')) {
               return true;
             }
           }
