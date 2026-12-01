@@ -231,7 +231,7 @@ class CsvExportService {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (2 من 10): قاعدة البيانات SQLite
+// ملف lib/main.dart — الجزء (2 من 10): قاعدة البيانات SQLite (محدّث للمحافظ)
 // =============================================================================
 
 class DatabaseHelper {
@@ -239,7 +239,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._internal();
 
   static const String _dbName = 'nebras_soft_pos.db';
-  static const int _dbVersion = 2;
+  static const int _dbVersion = 3;
   Database? _db;
 
   Future<Database> get database async {
@@ -343,6 +343,8 @@ class DatabaseHelper {
         paid REAL DEFAULT 0,
         remaining REAL DEFAULT 0,
         payment_method TEXT DEFAULT 'cash',
+        wallet_name TEXT,
+        wallet_ref TEXT,
         notes TEXT,
         created_at TEXT
       )
@@ -368,6 +370,9 @@ class DatabaseHelper {
         amount REAL NOT NULL,
         category TEXT,
         description TEXT,
+        payment_channel TEXT DEFAULT 'cash',
+        wallet_name TEXT,
+        wallet_ref TEXT,
         contact_id INTEGER,
         created_at TEXT
       )
@@ -407,6 +412,19 @@ class DatabaseHelper {
     for (final col in productColumns) {
       try {
         await db.execute('ALTER TABLE products ADD COLUMN $col');
+      } catch (_) {}
+    }
+
+    const extraMigrations = [
+      'ALTER TABLE invoices ADD COLUMN wallet_name TEXT',
+      'ALTER TABLE invoices ADD COLUMN wallet_ref TEXT',
+      "ALTER TABLE cash_transactions ADD COLUMN payment_channel TEXT DEFAULT 'cash'",
+      'ALTER TABLE cash_transactions ADD COLUMN wallet_name TEXT',
+      'ALTER TABLE cash_transactions ADD COLUMN wallet_ref TEXT',
+    ];
+    for (final sql in extraMigrations) {
+      try {
+        await db.execute(sql);
       } catch (_) {}
     }
   }
@@ -504,6 +522,7 @@ class DatabaseHelper {
         'description': notes.isNotEmpty
             ? '$contactName - $notes'
             : (isCustomer ? 'تحصيل دفعة من العميل: $contactName' : 'سداد دفعة للمورد: $contactName'),
+        'payment_channel': 'cash',
         'contact_id': contactId,
         'created_at': nowStr,
       });
@@ -518,11 +537,14 @@ class DatabaseHelper {
     double tax = 0.0,
     required double paid,
     String paymentMethod = 'cash',
+    String walletName = '',
+    String walletRef = '',
     String notes = '',
     String? invoiceDate,
   }) async {
     final db = await database;
     final nowStr = invoiceDate ?? DateTime.now().toIso8601String();
+    final isWallet = paymentMethod == 'wallet';
 
     double subtotal = 0.0;
     for (final item in items) {
@@ -545,6 +567,8 @@ class DatabaseHelper {
         'paid': paid,
         'remaining': remaining,
         'payment_method': paymentMethod,
+        'wallet_name': isWallet ? walletName : '',
+        'wallet_ref': isWallet ? walletRef : '',
         'notes': notes,
         'created_at': nowStr,
       });
@@ -582,8 +606,13 @@ class DatabaseHelper {
         await txn.insert('cash_transactions', {
           'type': 'in',
           'amount': paid,
-          'category': 'مبيعات',
-          'description': 'فاتورة مبيعات رقم $invNumber (${customerName ?? 'عميل نقدي'})',
+          'category': isWallet ? 'مبيعات محفظة ($walletName)' : 'مبيعات',
+          'description': isWallet
+              ? 'فاتورة $invNumber | مرجع: $walletRef (${customerName ?? 'عميل نقدي'})'
+              : 'فاتورة مبيعات رقم $invNumber (${customerName ?? 'عميل نقدي'})',
+          'payment_channel': isWallet ? 'wallet' : 'cash',
+          'wallet_name': isWallet ? walletName : '',
+          'wallet_ref': isWallet ? walletRef : '',
           'contact_id': customerId,
           'created_at': nowStr,
         });
@@ -665,6 +694,7 @@ class DatabaseHelper {
           'amount': paid,
           'category': 'مشتريات',
           'description': 'فاتورة مشتريات رقم $invNumber (${supplierName ?? 'مورد نقدي'})',
+          'payment_channel': 'cash',
           'contact_id': supplierId,
           'created_at': nowStr,
         });
@@ -710,6 +740,7 @@ class DatabaseHelper {
   Future<int> insertCashTransaction(DbRow row) async {
     final db = await database;
     final data = DbRow.from(row);
+    data['payment_channel'] ??= 'cash';
     data['created_at'] ??= DateTime.now().toIso8601String();
     return db.insert('cash_transactions', data);
   }
@@ -750,8 +781,19 @@ class DatabaseHelper {
         ? await sumQuery("SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type='expense' AND created_at LIKE ?", [dateFilter])
         : await sumQuery("SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type='expense'");
 
-    final cashIn = await sumQuery("SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type='in'");
-    final cashOut = await sumQuery("SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type IN ('out', 'expense')");
+    final cashIn = await sumQuery(
+      "SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type='in' AND (payment_channel IS NULL OR payment_channel = 'cash')",
+    );
+    final cashOut = await sumQuery(
+      "SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type IN ('out', 'expense') AND (payment_channel IS NULL OR payment_channel = 'cash')",
+    );
+    final walletIn = await sumQuery(
+      "SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type='in' AND payment_channel = 'wallet'",
+    );
+    final walletOut = await sumQuery(
+      "SELECT COALESCE(SUM(amount),0) FROM cash_transactions WHERE type IN ('out', 'expense') AND payment_channel = 'wallet'",
+    );
+
     final customersDebt = await sumQuery("SELECT COALESCE(SUM(balance),0) FROM contacts WHERE type='customer' AND balance > 0");
     final suppliersDebt = await sumQuery("SELECT COALESCE(SUM(balance),0) FROM contacts WHERE type='supplier' AND balance > 0");
     final inventoryCostValue = await sumQuery("SELECT COALESCE(SUM(stock_quantity * purchase_price),0) FROM products WHERE is_active=1");
@@ -766,6 +808,9 @@ class DatabaseHelper {
       'cashIn': cashIn,
       'cashOut': cashOut,
       'cashBalance': cashIn - cashOut,
+      'walletIn': walletIn,
+      'walletOut': walletOut,
+      'walletBalance': walletIn - walletOut,
       'customersDebt': customersDebt,
       'suppliersDebt': suppliersDebt,
       'inventoryCostValue': inventoryCostValue,
@@ -1179,6 +1224,9 @@ class ThermalPrintService {
     final paid = (invoice['paid'] as num?)?.toDouble() ?? 0.0;
     final remaining = (invoice['remaining'] as num?)?.toDouble() ?? 0.0;
     final notes = _escapeHtml((invoice['notes'] ?? '').toString().trim());
+    final paymentMethod = (invoice['payment_method'] ?? 'cash').toString();
+    final walletName = _escapeHtml((invoice['wallet_name'] ?? '').toString().trim());
+    final walletRef = _escapeHtml((invoice['wallet_ref'] ?? '').toString().trim());
 
     final itemsHtml = StringBuffer();
     for (final item in items) {
@@ -1301,6 +1349,284 @@ class ThermalPrintService {
         <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)} $currency</div>
         <div>المدفوع: <strong>${paid.toStringAsFixed(2)} $currency</strong></div>
         <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)} $currency</strong></div>
+        ${paymentMethod == 'wallet' ? '<div>الدفع الإلكتروني: <strong>$walletName</strong> (مرجع: $walletRef)</div>' : ''}
+        ${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
+      </div>
+
+      <div class="footer">
+        <div>$footer</div>
+        <div style="font-size:10px;margin-top:3px;">Nebras SofT Pos</div>
+      </div>
+    </body>
+    </html>
+    ''';
+
+    final pageFormat = paperWidth == '58' ? PdfPageFormat.roll57 : PdfPageFormat.roll80;
+    await Printing.layoutPdf(
+      format: pageFormat,
+      onLayout: (format) => Printing.convertHtml(format: format, html: html),
+    );
+  }
+
+  static Future<void> printVoucher({
+    required String title,
+    required String partyLabel,
+    required String partyName,
+    required double amount,
+    double? remainingBalance,
+    String notes = '',
+    String? dateStr,
+  }) async {
+    final settings = await DatabaseHelper.instance.getSettingsMap();
+    final storeName = _escapeHtml((settings['store_name'] ?? 'نبراس SofT').trim());
+    final storePhone = _escapeHtml((settings['store_phone'] ?? '').trim());
+    final currency = _escapeHtml((settings['currency_symbol'] ?? 'ريال').trim());
+    final paperWidth = (settings['paper_width'] ?? '80').trim();
+    final formattedDate =
+        (dateStr ?? DateTime.now().toIso8601String()).replaceAll('T', ' ').split('.').first;
+
+    final maxPx = paperWidth == '58' ? '210px' : '290px';
+    final html = '''
+    <!DOCTYPE html>
+    <html dir="rtl" lang="ar">
+    <head>
+      <meta charset="UTF-8">
+      <style>
+        body {
+          font-family: sans-serif;
+          direction: rtl;
+          margin: 0 auto;
+          padding: 10px;
+          max-width: $maxPx;
+          font-size: 12.5px;
+          line-height: 1.6;
+        }
+        .center { text-align: center; }
+        .store { font-size: 16px; font-weight: bold; }
+        .title {
+          border-top: 1px dashed #000;
+          border-bottom: 1px dashed #000;
+          padding: 5px 0;
+          margin: 8px 0;
+          font-size: 14px;
+          font-weight: bold;
+          text-align: center;
+        }
+        .amount-box {
+          border: 1px solid #000;
+          padding: 6px;
+          margin: 8px 0;
+          text-align: center;
+          font-size: 15px;
+          font-weight: bold;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="center">
+        <div class="store">$storeName</div>
+        ${storePhone.isNotEmpty ? '<div>هاتف: $storePhone</div>' : ''}
+      </div>
+      <div class="title">${_escapeHtml(title)}</div>
+      <div>التاريخ: $formattedDate</div>
+      <div>${_escapeHtml(partyLabel)}: <strong>${_escapeHtml(partyName)}</strong></div>
+      <div class="amount-box">المبلغ: ${amount.toStringAsFixed(2)} $currency</div>
+      ${remainingBalance != null ? '<div>الرصيد المتبقي: <strong>${remainingBalance.toStringAsFixed(2)} $currency</strong></div>' : ''}
+      ${notes.trim().isNotEmpty ? '<div>البيان: ${_escapeHtml(notes.trim())}</div>' : ''}
+      <div class="center" style="margin-top:12px;border-top:1px dashed #000;padding-top:6px;font-size:11px;">
+        Nebras SofT Pos
+      </div>
+    </body>
+    </html>
+    ''';
+
+    final pageFormat = paperWidth == '58' ? PdfPageFormat.roll57 : PdfPageFormat.roll80;
+    await Printing.layoutPdf(
+      format: pageFormat,
+      onLayout: (format) => Printing.convertHtml(format: format, html: html),
+    );
+  }
+}
+// =============================================================================
+// ملف lib/main.dart — الجزء (4 من 10): خدمة الطباعة الحرارية والفواتير والسندات
+// =============================================================================
+
+class ThermalPrintService {
+  static String _escapeHtml(String input) {
+    return input
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
+  }
+
+  static Future<void> printInvoiceById(int invoiceId) async {
+    final db = await DatabaseHelper.instance.database;
+    final invRows = await db.query(
+      'invoices',
+      where: 'id = ?',
+      whereArgs: [invoiceId],
+      limit: 1,
+    );
+    if (invRows.isEmpty) return;
+    final items = await DatabaseHelper.instance.queryInvoiceItems(invoiceId);
+    await printInvoiceData(invoice: invRows.first, items: items);
+  }
+
+  static Future<void> printInvoiceData({
+    required DbRow invoice,
+    required DbRows items,
+  }) async {
+    final settings = await DatabaseHelper.instance.getSettingsMap();
+    final storeName = _escapeHtml((settings['store_name'] ?? 'نبراس SofT').trim());
+    final storePhone = _escapeHtml((settings['store_phone'] ?? '').trim());
+    final storeAddress = _escapeHtml((settings['store_address'] ?? '').trim());
+    final currency = _escapeHtml((settings['currency_symbol'] ?? 'ريال').trim());
+    final footer = _escapeHtml((settings['receipt_footer'] ?? 'شكراً لتعاملكم معنا').trim());
+    final paperWidth = (settings['paper_width'] ?? '80').trim();
+
+    final isSale = (invoice['type'] ?? 'sale').toString() == 'sale';
+    final invTitle = isSale ? 'فاتورة مبيعات' : 'فاتورة مشتريات';
+    final invNumber = _escapeHtml((invoice['invoice_number'] ?? '#${invoice['id'] ?? ''}').toString());
+    final contactName = _escapeHtml(
+      (invoice['contact_name'] ?? (isSale ? 'عميل نقدي' : 'مورد نقدي')).toString(),
+    );
+    final rawDate = (invoice['created_at'] ?? DateTime.now().toIso8601String()).toString();
+    final formattedDate = rawDate.replaceAll('T', ' ').split('.').first;
+
+    final subtotal = (invoice['subtotal'] as num?)?.toDouble() ?? 0.0;
+    final discount = (invoice['discount'] as num?)?.toDouble() ?? 0.0;
+    final tax = (invoice['tax'] as num?)?.toDouble() ?? 0.0;
+    final total = (invoice['total'] as num?)?.toDouble() ?? 0.0;
+    final paid = (invoice['paid'] as num?)?.toDouble() ?? 0.0;
+    final remaining = (invoice['remaining'] as num?)?.toDouble() ?? 0.0;
+    final notes = _escapeHtml((invoice['notes'] ?? '').toString().trim());
+    final paymentMethod = (invoice['payment_method'] ?? 'cash').toString();
+    final walletName = _escapeHtml((invoice['wallet_name'] ?? '').toString().trim());
+    final walletRef = _escapeHtml((invoice['wallet_ref'] ?? '').toString().trim());
+
+    final itemsHtml = StringBuffer();
+    for (final item in items) {
+      final pName = _escapeHtml((item['product_name'] ?? '').toString());
+      final qty = (item['quantity'] as num?)?.toDouble() ?? 0.0;
+      final price = (item['unit_price'] as num?)?.toDouble() ?? 0.0;
+      final lineTotal = (item['total'] as num?)?.toDouble() ?? (qty * price);
+      final qtyText = qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toStringAsFixed(2);
+
+      itemsHtml.writeln('''
+        <tr>
+          <td class="pname">$pName</td>
+          <td>$qtyText</td>
+          <td>${price.toStringAsFixed(2)}</td>
+          <td>${lineTotal.toStringAsFixed(2)}</td>
+        </tr>
+      ''');
+    }
+
+    final maxPx = paperWidth == '58' ? '210px' : '290px';
+    final html = '''
+    <!DOCTYPE html>
+    <html dir="rtl" lang="ar">
+    <head>
+      <meta charset="UTF-8">
+      <style>
+        body {
+          font-family: sans-serif;
+          direction: rtl;
+          margin: 0 auto;
+          padding: 8px;
+          max-width: $maxPx;
+          color: #000;
+          font-size: 12px;
+        }
+        .center { text-align: center; }
+        .store { font-size: 16px; font-weight: bold; margin-bottom: 2px; }
+        .sub { font-size: 11px; margin: 1px 0; }
+        .badge {
+          border-top: 1px dashed #000;
+          border-bottom: 1px dashed #000;
+          padding: 4px 0;
+          margin: 6px 0;
+          font-weight: bold;
+          font-size: 13px;
+          text-align: center;
+        }
+        .meta { font-size: 11.5px; line-height: 1.5; margin-bottom: 6px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 4px; font-size: 11px; }
+        th {
+          border-top: 1px solid #000;
+          border-bottom: 1px solid #000;
+          padding: 4px 2px;
+          text-align: center;
+          font-weight: bold;
+        }
+        td {
+          border-bottom: 1px dotted #888;
+          padding: 4px 2px;
+          text-align: center;
+        }
+        td.pname { text-align: right; font-weight: 600; }
+        .totals {
+          margin-top: 8px;
+          border-top: 1px dashed #000;
+          padding-top: 6px;
+          font-size: 12px;
+          line-height: 1.6;
+        }
+        .grand {
+          font-size: 14px;
+          font-weight: bold;
+          border-top: 1px solid #000;
+          border-bottom: 1px solid #000;
+          padding: 4px 0;
+          margin: 4px 0;
+        }
+        .footer {
+          text-align: center;
+          margin-top: 10px;
+          border-top: 1px dashed #000;
+          padding-top: 6px;
+          font-size: 11.5px;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="center">
+        <div class="store">$storeName</div>
+        ${storeAddress.isNotEmpty ? '<div class="sub">$storeAddress</div>' : ''}
+        ${storePhone.isNotEmpty ? '<div class="sub">هاتف: $storePhone</div>' : ''}
+      </div>
+
+      <div class="badge">$invTitle</div>
+
+      <div class="meta">
+        <div>رقم الفاتورة: <strong>$invNumber</strong></div>
+        <div>التاريخ: $formattedDate</div>
+        <div>${isSale ? 'العميل' : 'المورد'}: <strong>$contactName</strong></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="text-align:right;">الصنف</th>
+            <th>الكمية</th>
+            <th>السعر</th>
+            <th>الإجمالي</th>
+          </tr>
+        </thead>
+        <tbody>
+          $itemsHtml
+        </tbody>
+      </table>
+
+      <div class="totals">
+        <div>المجموع الفرعي: <strong>${subtotal.toStringAsFixed(2)} $currency</strong></div>
+        ${discount > 0 ? '<div>الخصم: <strong>${discount.toStringAsFixed(2)} $currency</strong></div>' : ''}
+        ${tax > 0 ? '<div>الضريبة: <strong>${tax.toStringAsFixed(2)} $currency</strong></div>' : ''}
+        <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)} $currency</div>
+        <div>المدفوع: <strong>${paid.toStringAsFixed(2)} $currency</strong></div>
+        <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)} $currency</strong></div>
+        ${paymentMethod == 'wallet' ? '<div>الدفع الإلكتروني: <strong>$walletName</strong> (مرجع: $walletRef)</div>' : ''}
         ${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
       </div>
 
@@ -1963,7 +2289,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (الكاشير)
+// ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (محدّثة بالمحافظ وQR)
 // =============================================================================
 
 class SalesScreen extends StatefulWidget {
@@ -2405,9 +2731,15 @@ class _SalesScreenState extends State<SalesScreen> {
       return;
     }
 
+    final walletConfigs = await WalletConfigHelper.loadAll();
+    if (!mounted) return;
+
+    const wallets = WalletConfigHelper.supportedWallets;
     final total = _grandTotal;
     String payMode = 'cash';
+    String selectedWallet = wallets.first;
     final paidCtrl = TextEditingController(text: total.toStringAsFixed(2));
+    final walletRefCtrl = TextEditingController();
     final notesCtrl = TextEditingController();
     bool printReceipt = true;
 
@@ -2415,7 +2747,7 @@ class _SalesScreenState extends State<SalesScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) {
-          final paidVal = payMode == 'cash'
+          final paidVal = (payMode == 'cash' || payMode == 'wallet')
               ? total
               : (payMode == 'credit' ? 0.0 : (double.tryParse(paidCtrl.text.trim()) ?? 0.0));
           final remainingVal = (total - paidVal).clamp(0.0, double.infinity);
@@ -2462,15 +2794,16 @@ class _SalesScreenState extends State<SalesScreen> {
                     const SizedBox(height: 12),
                     SegmentedButton<String>(
                       segments: const [
-                        ButtonSegment(value: 'cash', label: Text('نقدي')),
-                        ButtonSegment(value: 'credit', label: Text('آجل')),
-                        ButtonSegment(value: 'partial', label: Text('جزئي')),
+                        ButtonSegment(value: 'cash', label: Text('نقدي', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: 'wallet', label: Text('محفظة', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: 'credit', label: Text('آجل', style: TextStyle(fontSize: 12))),
+                        ButtonSegment(value: 'partial', label: Text('جزئي', style: TextStyle(fontSize: 12))),
                       ],
                       selected: {payMode},
                       onSelectionChanged: (sel) {
                         setDialogState(() {
                           payMode = sel.first;
-                          if (payMode == 'cash') {
+                          if (payMode == 'cash' || payMode == 'wallet') {
                             paidCtrl.text = total.toStringAsFixed(2);
                           } else if (payMode == 'credit') {
                             paidCtrl.text = '0';
@@ -2479,6 +2812,109 @@ class _SalesScreenState extends State<SalesScreen> {
                       },
                     ),
                     const SizedBox(height: 10),
+                    if (payMode == 'wallet') ...[
+                      DropdownButtonFormField<String>(
+                        value: selectedWallet,
+                        decoration: const InputDecoration(
+                          labelText: 'اختر المحفظة الإلكترونية *',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: wallets
+                            .map((w) => DropdownMenuItem(value: w, child: Text(w)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setDialogState(() => selectedWallet = v);
+                        },
+                      ),
+                      Builder(
+                        builder: (_) {
+                          final cfg = walletConfigs[selectedWallet];
+                          final acc = (cfg?['account'] ?? '').trim();
+                          final qrPath = (cfg?['qr_path'] ?? '').trim();
+                          final hasQr = qrPath.isNotEmpty && File(qrPath).existsSync();
+                          if (acc.isEmpty && !hasQr) return const SizedBox.shrink();
+
+                          return Container(
+                            margin: const EdgeInsets.only(top: 8),
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: const Color(0xFFCBD5E1)),
+                            ),
+                            child: Column(
+                              children: [
+                                if (acc.isNotEmpty)
+                                  Text(
+                                    'رقم الحساب / النقطة: $acc',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13.5,
+                                      color: Color(0xFF0F172A),
+                                    ),
+                                  ),
+                                if (hasQr) ...[
+                                  const SizedBox(height: 6),
+                                  InkWell(
+                                    onTap: () {
+                                      showDialog<void>(
+                                        context: ctx,
+                                        builder: (zCtx) => Dialog(
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(14),
+                                            child: Column(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  selectedWallet,
+                                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+                                                ),
+                                                if (acc.isNotEmpty) ...[
+                                                  const SizedBox(height: 4),
+                                                  Text(acc, style: const TextStyle(fontSize: 15)),
+                                                ],
+                                                const SizedBox(height: 10),
+                                                Image.file(File(qrPath), width: 280, height: 280, fit: BoxFit.contain),
+                                                const SizedBox(height: 8),
+                                                TextButton(
+                                                  onPressed: () => Navigator.of(zCtx).pop(),
+                                                  child: const Text('إغلاق'),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    child: Column(
+                                      children: [
+                                        Image.file(File(qrPath), height: 115, width: 115, fit: BoxFit.contain),
+                                        const Text(
+                                          'اضغط لتكبير رمز QR للعميل',
+                                          style: TextStyle(fontSize: 11, color: Color(0xFF0284C7)),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: walletRefCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'رقم المرجع / العملية *',
+                          hintText: 'أدخل رقم الحوالة أو المرجع',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     if (payMode == 'partial') ...[
                       TextField(
                         controller: paidCtrl,
@@ -2530,6 +2966,12 @@ class _SalesScreenState extends State<SalesScreen> {
                   onPressed: _saving
                       ? null
                       : () async {
+                          if (payMode == 'wallet' && walletRefCtrl.text.trim().isEmpty) {
+                            ScaffoldMessenger.of(ctx).showSnackBar(
+                              const SnackBar(content: Text('يرجى إدخال رقم المرجع / العملية للمحفظة')),
+                            );
+                            return;
+                          }
                           if (remainingVal > 0 && _selectedCustomerId == null) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
                               const SnackBar(
@@ -2548,6 +2990,8 @@ class _SalesScreenState extends State<SalesScreen> {
                               discount: _discount,
                               paid: paidVal,
                               paymentMethod: payMode,
+                              walletName: payMode == 'wallet' ? selectedWallet : '',
+                              walletRef: payMode == 'wallet' ? walletRefCtrl.text.trim() : '',
                               notes: notesCtrl.text.trim(),
                             );
 
@@ -4288,7 +4732,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (9 من 10): العملاء والموردين والصندوق والمصاريف
+// ملف lib/main.dart — الجزء (9 من 10): العملاء والموردين والصندوق (محدّث للمحافظ)
 // =============================================================================
 
 class ContactsScreen extends StatefulWidget {
@@ -4557,6 +5001,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
   DbRows _transactions = [];
   String _currencySymbol = 'ريال';
   double _cashBalance = 0.0;
+  double _walletBalance = 0.0;
   double _cashIn = 0.0;
   double _cashOut = 0.0;
   bool _loading = true;
@@ -4576,6 +5021,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
     setState(() {
       _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
       _cashBalance = summary['cashBalance'] ?? 0.0;
+      _walletBalance = summary['walletBalance'] ?? 0.0;
       _cashIn = summary['cashIn'] ?? 0.0;
       _cashOut = summary['cashOut'] ?? 0.0;
       _transactions = txns;
@@ -4625,6 +5071,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
                   'amount': amt,
                   'category': catCtrl.text.trim(),
                   'description': descCtrl.text.trim(),
+                  'payment_channel': 'cash',
                 });
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 await _loadCashbox();
@@ -4663,12 +5110,28 @@ class _CashboxScreenState extends State<CashboxScreen> {
                     '${_cashBalance.toStringAsFixed(2)} $_currencySymbol',
                     style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
                   ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withAlpha(32),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      'رصيد المحافظ الإلكترونية: ${_walletBalance.toStringAsFixed(2)} $_currencySymbol',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 10),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceAround,
                     children: [
-                      Text('المقبوضات: ${_cashIn.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white, fontSize: 13)),
-                      Text('المصروفات: ${_cashOut.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                      Text('المقبوضات النقدية: ${_cashIn.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white, fontSize: 13)),
+                      Text('المصروفات النقدية: ${_cashOut.toStringAsFixed(1)}', style: const TextStyle(color: Colors.white, fontSize: 13)),
                     ],
                   ),
                 ],
@@ -4711,14 +5174,19 @@ class _CashboxScreenState extends State<CashboxScreen> {
                           itemBuilder: (_, idx) {
                             final t = _transactions[idx];
                             final isIn = (t['type'] ?? '') == 'in';
+                            final isWallet = (t['payment_channel'] ?? 'cash') == 'wallet';
                             final amt = (t['amount'] as num?)?.toDouble() ?? 0.0;
                             final dateText = (t['created_at'] ?? '').toString().replaceAll('T', ' ').split('.').first;
                             return Card(
                               color: Colors.white,
                               child: ListTile(
                                 leading: Icon(
-                                  isIn ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
-                                  color: isIn ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                  isWallet
+                                      ? Icons.account_balance_wallet_outlined
+                                      : (isIn ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded),
+                                  color: isWallet
+                                      ? const Color(0xFF0284C7)
+                                      : (isIn ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
                                 ),
                                 title: Text((t['category'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
                                 subtitle: Text('${t['description'] ?? ''}\n$dateText', style: const TextStyle(fontSize: 12)),
@@ -4726,7 +5194,9 @@ class _CashboxScreenState extends State<CashboxScreen> {
                                   '${isIn ? '+' : '-'}${amt.toStringAsFixed(2)} $_currencySymbol',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
-                                    color: isIn ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+                                    color: isWallet
+                                        ? const Color(0xFF0284C7)
+                                        : (isIn ? const Color(0xFF16A34A) : const Color(0xFFDC2626)),
                                   ),
                                 ),
                               ),
@@ -4741,7 +5211,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (10 من 10) المعدّل: التقارير، الإعدادات، وبوابة التفعيل
+// ملف lib/main.dart — الجزء (10 من 10): التقارير، المحافظ QR، الإعدادات، وبوابة التفعيل
 // =============================================================================
 
 class ReportsScreen extends StatefulWidget {
@@ -4834,6 +5304,7 @@ class _ReportsScreenState extends State<ReportsScreen> {
                   _reportCard('صافي الربح', _summary['netProfit'] ?? 0.0, const Color(0xFF1545B5), Icons.account_balance),
                   const Divider(height: 24),
                   _reportCard('رصيد الصندوق النقدي', _summary['cashBalance'] ?? 0.0, const Color(0xFF0F766E), Icons.account_balance_wallet),
+                  _reportCard('رصيد المحافظ الإلكترونية', _summary['walletBalance'] ?? 0.0, const Color(0xFF0284C7), Icons.account_balance_wallet_outlined),
                   _reportCard('ديون العملاء لنا', _summary['customersDebt'] ?? 0.0, const Color(0xFF7C3AED), Icons.people),
                   _reportCard('مستحقات الموردين لهم', _summary['suppliersDebt'] ?? 0.0, const Color(0xFFD97706), Icons.storefront),
                   _reportCard('قيمة المخزون (بالتكلفة)', _summary['inventoryCostValue'] ?? 0.0, const Color(0xFF4B5563), Icons.inventory_2),
@@ -4841,6 +5312,71 @@ class _ReportsScreenState extends State<ReportsScreen> {
               ),
       ),
     );
+  }
+}
+
+class WalletConfigHelper {
+  static const List<String> supportedWallets = [
+    'جيب (Jaib)',
+    'ون كاش (OneCash)',
+    'جوالي (Jawali)',
+    'فلوسك (Floosak)',
+    'كاش (Cash)',
+    'إم فلوس (M-Floos)',
+    'الكريمي (Kuraimi)',
+    'محفظة أخرى',
+  ];
+
+  static Future>> loadAll() async {
+    final settings = await DatabaseHelper.instance.getSettingsMap();
+    final raw = (settings['wallets_config_json'] ?? '').trim();
+    if (raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return decoded.map((k, v) {
+        final m = v as Map<String, dynamic>;
+        return MapEntry(k, {
+          'account': (m['account'] ?? '').toString(),
+          'qr_path': (m['qr_path'] ?? '').toString(),
+        });
+      });
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveWallet({
+    required String walletName,
+    required String accountNumber,
+    required String qrPath,
+  }) async {
+    final all = await loadAll();
+    all[walletName] = {
+      'account': accountNumber.trim(),
+      'qr_path': qrPath.trim(),
+    };
+    await DatabaseHelper.instance.saveSetting(
+      'wallets_config_json',
+      jsonEncode(all),
+    );
+  }
+
+  static Future<String?> pickAndSaveQrImage(String walletName) async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+    if (res == null || res.files.single.path == null) return null;
+
+    final src = File(res.files.single.path!);
+    final supportDir = await getApplicationSupportDirectory();
+    final qrDir = Directory(p.join(supportDir.path, 'wallet_qrs'));
+    if (!await qrDir.exists()) {
+      await qrDir.create(recursive: true);
+    }
+
+    final ext = p.extension(src.path).isEmpty ? '.png' : p.extension(src.path);
+    final safeName = walletName.hashCode.abs().toString();
+    final dest = File(p.join(qrDir.path, 'qr_$safeName$ext'));
+    await src.copy(dest.path);
+    return dest.path;
   }
 }
 
@@ -4904,6 +5440,132 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('تم حفظ الإعدادات بنجاح')),
+    );
+  }
+
+  Future<void> _openWalletsConfigDialog() async {
+    var configs = await WalletConfigHelper.loadAll();
+    String selectedWallet = WalletConfigHelper.supportedWallets.first;
+    final accCtrl = TextEditingController(text: configs[selectedWallet]?['account'] ?? '');
+    String currentQrPath = configs[selectedWallet]?['qr_path'] ?? '';
+
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: Colors.white,
+            surfaceTintColor: Colors.white,
+            title: const Text(
+              'إعدادات المحافظ الإلكترونية (QR)',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
+            ),
+            content: SizedBox(
+              width: 420,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      value: selectedWallet,
+                      decoration: const InputDecoration(
+                        labelText: 'اختر المحفظة',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                      items: WalletConfigHelper.supportedWallets
+                          .map((w) => DropdownMenuItem(value: w, child: Text(w)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setDialogState(() {
+                          selectedWallet = v;
+                          accCtrl.text = configs[v]?['account'] ?? '';
+                          currentQrPath = configs[v]?['qr_path'] ?? '';
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: accCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'رقم الحساب / نقطة البيع (يظهر للعميل)',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (currentQrPath.isNotEmpty && File(currentQrPath).existsSync()) ...[
+                      Center(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: Image.file(
+                            File(currentQrPath),
+                            height: 170,
+                            width: 170,
+                            fit: BoxFit.contain,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final savedPath = await WalletConfigHelper.pickAndSaveQrImage(selectedWallet);
+                              if (savedPath != null) {
+                                setDialogState(() => currentQrPath = savedPath);
+                              }
+                            },
+                            icon: const Icon(Icons.qr_code_2),
+                            label: Text(currentQrPath.isEmpty ? 'اختيار صورة QR' : 'تغيير صورة QR'),
+                          ),
+                        ),
+                        if (currentQrPath.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          IconButton(
+                            tooltip: 'حذف الصورة',
+                            icon: const Icon(Icons.delete_outline, color: Color(0xFFDC2626)),
+                            onPressed: () => setDialogState(() => currentQrPath = ''),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('إغلاق'),
+              ),
+              FilledButton.icon(
+                onPressed: () async {
+                  await WalletConfigHelper.saveWallet(
+                    walletName: selectedWallet,
+                    accountNumber: accCtrl.text.trim(),
+                    qrPath: currentQrPath,
+                  );
+                  configs = await WalletConfigHelper.loadAll();
+                  if (ctx.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('تم حفظ بيانات محفظة $selectedWallet بنجاح')),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('حفظ المحفظة'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -5037,6 +5699,20 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
                   const SizedBox(height: 12),
                   Card(
                     color: Colors.white,
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFE0F2FE),
+                        child: Icon(Icons.qr_code_2_rounded, color: Color(0xFF0284C7)),
+                      ),
+                      title: const Text('المحافظ الإلكترونية ورموز QR', style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text('إضافة أرقام الحسابات وصور QR لكل محفظة'),
+                      trailing: const Icon(Icons.chevron_left),
+                      onTap: _openWalletsConfigDialog,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: Colors.white,
                     child: Padding(
                       padding: const EdgeInsets.all(14),
                       child: Column(
@@ -5156,7 +5832,6 @@ class _AppStartupGateScreenState extends State<AppStartupGateScreen> {
         final savedSerial = (settings['activation_serial'] ?? '').trim();
         final deviceId = (settings['device_hardware_id'] ?? '').trim();
 
-        // 1) الفحص الأونلاين عبر Supabase للمفاتيح غير الأوفلاين
         if (savedSerial.isNotEmpty && !savedSerial.startsWith('NSACT-') && deviceId.isNotEmpty) {
           final check = await OnlineActivationService.checkLicenseOnline(
             licenseKey: savedSerial,
@@ -5166,12 +5841,10 @@ class _AppStartupGateScreenState extends State<AppStartupGateScreen> {
             await DatabaseHelper.instance.saveSetting('is_activated', '0');
             isActivated = false;
           } else {
-            // إعادة قراءة الإعدادات في حال تم تحديث license_expiry من السيرفر
             settings = await DatabaseHelper.instance.getSettingsMap();
           }
         }
 
-        // 2) الفحص المحلي لتاريخ الانتهاء + كشف التلاعب بالوقت للتراخيص المؤقتة والمجانية
         if (isActivated) {
           final savedExpiry = (settings['license_expiry'] ?? '').trim();
           final isTemporaryLicense = savedExpiry.isNotEmpty && savedExpiry != '00000000';
@@ -5513,7 +6186,6 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     setState(() {
       _deviceId = id;
-      // نترك الحقول فارغة للمستخدم الجديد، ولا نملؤها إلا إذا كان قد أدخلها بنفسه سابقاً
       _nameCtrl.text = (settings['owner_name'] ?? '').trim();
       _phoneCtrl.text = (settings['owner_phone'] ?? '').trim();
     });
@@ -5674,7 +6346,6 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    // إجبار إدخال الاسم ورقم الجوال قبل التفعيل
     if (!await _validateBasicFields()) return;
 
     setState(() {
@@ -5683,7 +6354,6 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      // 1) التحقق الأونلاين عبر Supabase للمفاتيح غير الأوفلاين
       if (!entered.startsWith('NSACT-')) {
         final onlineRes = await OnlineActivationService.activateOnline(
           licenseKey: entered,
@@ -5709,7 +6379,6 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       }
 
-      // 2) التحقق الأوفلاين عبر Ed25519
       final isValid = await _verifyEd25519Serial(entered);
       if (isValid) {
         await DatabaseHelper.instance.saveSetting('is_activated', '1');
