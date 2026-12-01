@@ -28,6 +28,7 @@ import 'package:url_launcher/url_launcher.dart';
 typedef DbRow = Map<String, Object?>;
 typedef DbRows = List<DbRow>;
 typedef StrMap = Map<String, String>;
+typedef WalletConfigs = Map<String, StrMap>;
 typedef NumMap = Map<String, double>;
 typedef StrMatrix = List<List<String>>;
 
@@ -231,7 +232,7 @@ class CsvExportService {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (2 من 10): قاعدة البيانات SQLite (محدّث للمحافظ)
+// ملف lib/main.dart — الجزء (2 من 10): قاعدة البيانات SQLite
 // =============================================================================
 
 class DatabaseHelper {
@@ -1754,7 +1755,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                   children: [
                     _buildStatCard(
                       title: 'مبيعات اليوم',
-                      value: '${_todaySales.toStringAsFixed(1)} $_currencySymbol',
+                      value: '${_todaySales.toStringAsFixed(1)}$_currencySymbol',
                       icon: Icons.trending_up_rounded,
                       accentColor: const Color(0xFF16A34A),
                       onTap: () => _openScreen(const ReportsScreen(), desktopTabIndex: 6),
@@ -1762,7 +1763,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     const SizedBox(width: 10),
                     _buildStatCard(
                       title: 'رصيد الصندوق',
-                      value: '${_cashBalance.toStringAsFixed(1)} $_currencySymbol',
+                      value: '${_cashBalance.toStringAsFixed(1)}$_currencySymbol',
                       icon: Icons.account_balance_wallet_outlined,
                       accentColor: const Color(0xFF1545B5),
                       onTap: () => _openScreen(const CashboxScreen(), desktopTabIndex: 5),
@@ -4510,7 +4511,10 @@ class _ContactsScreenState extends State<ContactsScreen> with SingleTickerProvid
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: Text(type == 'customer' ? 'إضافة عميل جديد' : 'إضافة مورد جديد', style: const TextStyle(fontWeight: FontWeight.bold)),
+          title: Text(
+            type == 'customer' ? 'إضافة عميل جديد' : 'إضافة مورد جديد',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -4667,7 +4671,7 @@ class _ContactsScreenState extends State<ContactsScreen> with SingleTickerProvid
               ),
             ),
             title: Text((c['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text('هاتف: ${(c['phone'] ?? '-').toString()} • الرصيد: ${bal.toStringAsFixed(2)} $_currencySymbol'),
+            subtitle: Text('هاتف: ${(c['phone'] ?? '-').toString()} • الرصيد: ${bal.toStringAsFixed(2)}$_currencySymbol'),
             trailing: FilledButton.tonal(
               onPressed: () => _recordPaymentDialog(c),
               child: Text(type == 'customer' ? 'سند قبض' : 'سند صرف'),
@@ -4762,7 +4766,10 @@ class _CashboxScreenState extends State<CashboxScreen> {
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: Text(type == 'in' ? 'إضافة قبض / إيراد للصندوق' : 'تسجيل مصروف من الصندوق', style: const TextStyle(fontWeight: FontWeight.bold)),
+          title: Text(
+            type == 'in' ? 'إضافة قبض / إيراد للصندوق' : 'تسجيل مصروف من الصندوق',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -4830,7 +4837,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
                   const Text('الرصيد النقدي الحالي في الصندوق', style: TextStyle(color: Colors.white70, fontSize: 13)),
                   const SizedBox(height: 4),
                   Text(
-                    '${_cashBalance.toStringAsFixed(2)} $_currencySymbol',
+                    '${_cashBalance.toStringAsFixed(2)}$_currencySymbol',
                     style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 8),
@@ -4841,7 +4848,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      'رصيد المحافظ الإلكترونية: ${_walletBalance.toStringAsFixed(2)} $_currencySymbol',
+                      'رصيد المحافظ الإلكترونية: ${_walletBalance.toStringAsFixed(2)}$_currencySymbol',
                       style: const TextStyle(
                         color: Colors.white,
                         fontWeight: FontWeight.bold,
@@ -4914,7 +4921,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
                                 title: Text((t['category'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
                                 subtitle: Text('${t['description'] ?? ''}\n$dateText', style: const TextStyle(fontSize: 12)),
                                 trailing: Text(
-                                  '${isIn ? '+' : '-'}${amt.toStringAsFixed(2)} $_currencySymbol',
+                                  '${isIn ? '+' : '-'}${amt.toStringAsFixed(2)}$_currencySymbol',
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: isWallet
@@ -5050,21 +5057,26 @@ class WalletConfigHelper {
     'محفظة أخرى',
   ];
 
-  static Future> loadAll() async {
+  static Future<WalletConfigs> loadAll() async {
     final settings = await DatabaseHelper.instance.getSettingsMap();
     final raw = (settings['wallets_config_json'] ?? '').trim();
-    if (raw.isEmpty) return {};
+    if (raw.isEmpty) return WalletConfigs();
     try {
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      return decoded.map((k, v) {
-        final m = v as Map<String, dynamic>;
-        return MapEntry(k, <String, String>{
-          'account': (m['account'] ?? '').toString(),
-          'qr_path': (m['qr_path'] ?? '').toString(),
+      final decoded = jsonDecode(raw);
+      final result = WalletConfigs();
+      if (decoded is Map) {
+        decoded.forEach((k, v) {
+          if (v is Map) {
+            result[k.toString()] = <String, String>{
+              'account': (v['account'] ?? '').toString(),
+              'qr_path': (v['qr_path'] ?? '').toString(),
+            };
+          }
         });
-      });
+      }
+      return result;
     } catch (_) {
-      return {};
+      return WalletConfigs();
     }
   }
 
@@ -5102,6 +5114,7 @@ class WalletConfigHelper {
     return dest.path;
   }
 }
+
 class BackupAndSettingsScreen extends StatefulWidget {
   const BackupAndSettingsScreen({super.key});
 
@@ -5326,6 +5339,7 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
       final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
       await pickedFile.copy(dbPath);
       await DatabaseHelper.instance.database;
+
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('تمت استعادة النسخة الاحتياطية بنجاح')),
