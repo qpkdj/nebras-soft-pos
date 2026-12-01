@@ -5327,7 +5327,7 @@ class WalletConfigHelper {
     'محفظة أخرى',
   ];
 
-  static Future>> loadAll() async {
+  static Future> loadAll() async {
     final settings = await DatabaseHelper.instance.getSettingsMap();
     final raw = (settings['wallets_config_json'] ?? '').trim();
     if (raw.isEmpty) return {};
@@ -5335,7 +5335,7 @@ class WalletConfigHelper {
       final decoded = jsonDecode(raw) as Map<String, dynamic>;
       return decoded.map((k, v) {
         final m = v as Map<String, dynamic>;
-        return MapEntry(k, {
+        return MapEntry(k, <String, String>{
           'account': (m['account'] ?? '').toString(),
           'qr_path': (m['qr_path'] ?? '').toString(),
         });
@@ -5351,7 +5351,7 @@ class WalletConfigHelper {
     required String qrPath,
   }) async {
     final all = await loadAll();
-    all[walletName] = {
+    all[walletName] = <String, String>{
       'account': accountNumber.trim(),
       'qr_path': qrPath.trim(),
     };
@@ -5379,7 +5379,6 @@ class WalletConfigHelper {
     return dest.path;
   }
 }
-
 class BackupAndSettingsScreen extends StatefulWidget {
   const BackupAndSettingsScreen({super.key});
 
