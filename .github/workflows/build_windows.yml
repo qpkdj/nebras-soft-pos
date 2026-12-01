@@ -49,7 +49,7 @@ jobs:
         run: |
           flutter config --enable-windows-desktop
           if (!(Test-Path "windows\CMakeLists.txt")) {
-            flutter create --platforms=windows --force .
+            flutter create --platforms=windows .
           }
           $resDir = "windows\runner\resources"
           if (!(Test-Path $resDir)) {
