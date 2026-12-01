@@ -5277,9 +5277,9 @@ class _ScrollingTickerBarState extends State<_ScrollingTickerBar> {
 }
 
 class OnlineActivationService {
-  // استبدل القيمتين التاليتين ببيانات مشروعك من Supabase
-  static const String _supabaseUrl = 'https://YOUR_PROJECT_ID.supabase.co';
-  static const String _supabaseAnonKey = 'YOUR_ANON_PUBLIC_KEY';
+  static const String _supabaseUrl = 'https://udognrypdragwmydhmzn.supabase.co';
+  static const String _supabasePublishableKey =
+      'sb_publishable_PEdJTNOK3EwUvFarWqlzBg_JG42WIbC';
 
   static Future<({bool ok, String message, String? expiresAt})> activateOnline({
     required String licenseKey,
@@ -5295,8 +5295,7 @@ class OnlineActivationService {
         HttpHeaders.contentTypeHeader,
         'application/json; charset=utf-8',
       );
-      request.headers.set('apikey', _supabaseAnonKey);
-      request.headers.set('Authorization', 'Bearer $_supabaseAnonKey');
+      request.headers.set('apikey', _supabasePublishableKey);
 
       request.add(utf8.encode(jsonEncode({
         'p_license_key': licenseKey.trim(),
