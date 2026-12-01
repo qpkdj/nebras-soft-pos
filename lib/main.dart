@@ -5277,8 +5277,9 @@ class _ScrollingTickerBarState extends State<_ScrollingTickerBar> {
 }
 
 class OnlineActivationService {
-  static const String _apiUrl =
-      'https://nebras-pos-api.nebras779469850.workers.dev/api/activate';
+  // استبدل القيمتين التاليتين ببيانات مشروعك من Supabase
+  static const String _supabaseUrl = 'https://YOUR_PROJECT_ID.supabase.co';
+  static const String _supabaseAnonKey = 'YOUR_ANON_PUBLIC_KEY';
 
   static Future<({bool ok, String message, String? expiresAt})> activateOnline({
     required String licenseKey,
@@ -5288,17 +5289,21 @@ class OnlineActivationService {
   }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
     try {
-      final request = await client.postUrl(Uri.parse(_apiUrl));
+      final uri = Uri.parse('$_supabaseUrl/rest/v1/rpc/activate_license');
+      final request = await client.postUrl(uri);
       request.headers.set(
         HttpHeaders.contentTypeHeader,
         'application/json; charset=utf-8',
       );
+      request.headers.set('apikey', _supabaseAnonKey);
+      request.headers.set('Authorization', 'Bearer $_supabaseAnonKey');
+
       request.add(utf8.encode(jsonEncode({
-        'license_key': licenseKey.trim(),
-        'device_id': deviceId.trim(),
-        'owner_name': ownerName.trim(),
-        'owner_phone': ownerPhone.trim(),
-        'platform': Platform.isWindows ? 'windows' : 'android',
+        'p_license_key': licenseKey.trim(),
+        'p_device_id': deviceId.trim(),
+        'p_owner_name': ownerName.trim(),
+        'p_owner_phone': ownerPhone.trim(),
+        'p_platform': Platform.isWindows ? 'windows' : 'android',
       })));
 
       final response = await request.close().timeout(const Duration(seconds: 15));
