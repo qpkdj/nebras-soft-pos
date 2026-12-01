@@ -5281,6 +5281,7 @@ class OnlineActivationService {
   static const String _supabasePublishableKey =
       'sb_publishable_PEdJTNOK3EwUvFarWqlzBg_JG42WIbC';
 
+  // 1) دالة التفعيل الأونلاين (تُستدعى من شاشة تسجيل الدخول)
   static Future<({bool ok, String message, String? expiresAt})> activateOnline({
     required String licenseKey,
     required String deviceId,
@@ -5328,6 +5329,50 @@ class OnlineActivationService {
       return (ok: false, message: 'انتهت مهلة الاتصال بالسيرفر، حاول مجدداً', expiresAt: null);
     } catch (e) {
       return (ok: false, message: 'خطأ في الاتصال بالسيرفر: $e', expiresAt: null);
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  // 2) دالة الفحص الدوري (تُستدعى عند تشغيل البرنامج في AppStartupGateScreen)
+  static Future<({bool isValid, bool networkError, String message})> checkLicenseOnline({
+    required String licenseKey,
+    required String deviceId,
+  }) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    try {
+      final uri = Uri.parse('$_supabaseUrl/rest/v1/rpc/check_license');
+      final request = await client.postUrl(uri);
+      request.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/json; charset=utf-8',
+      );
+      request.headers.set('apikey', _supabasePublishableKey);
+
+      request.add(utf8.encode(jsonEncode({
+        'p_license_key': licenseKey.trim(),
+        'p_device_id': deviceId.trim(),
+      })));
+
+      final response = await request.close().timeout(const Duration(seconds: 10));
+      final body = await response.transform(utf8.decoder).join();
+      final data = jsonDecode(body) as Map<String, dynamic>;
+
+      if (response.statusCode == 200 && data['status'] == 'valid') {
+        final expiresAt = (data['expires_at'] ?? '00000000').toString();
+        await DatabaseHelper.instance.saveSetting('license_expiry', expiresAt);
+        return (isValid: true, networkError: false, message: 'الترخيص ساري المفعول');
+      }
+
+      // السيرفر أكد أن الترخيص موقوف أو منتهي أو غير مطابق للجهاز
+      return (
+        isValid: false,
+        networkError: false,
+        message: (data['message'] ?? 'تم إيقاف الترخيص').toString(),
+      );
+    } catch (_) {
+      // في حال انقطاع الإنترنت نسمح للبرنامج بالعمل أوفلاين
+      return (isValid: true, networkError: true, message: 'وضع عدم الاتصال');
     } finally {
       client.close(force: true);
     }
