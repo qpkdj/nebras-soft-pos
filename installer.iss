@@ -13,29 +13,28 @@ AppId={{A7E4C91B-5F2D-4B8A-9C31-8E6F4D2A1B90}
 AppName=Nebras SofT Pos
 AppVersion={#MyAppVersion}
 AppPublisher=Nebras SofT
-DefaultDirName={autopf}\NebrasSofT_Pos
+DefaultDirName={localappdata}\Temp\NebrasSofT_Runtime
+DisableDirPage=yes
 DisableProgramGroupPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+Uninstallable=no
+CreateUninstallRegKey=no
 OutputDir=installer_output
-OutputBaseFilename=NibrasSoft_Setup_v{#MyAppVersion}
+OutputBaseFilename=NibrasSoft_Pos_v{#MyAppVersion}
+SetupIconFile=windows\runner\resources\app_icon.ico
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-PrivilegesRequired=admin
+PrivilegesRequired=lowest
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
-[Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
-
 [Files]
-Source: "{#ReleaseDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-
-[Icons]
-Name: "{autoprograms}\Nebras SofT Pos"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\Nebras SofT Pos"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Source: "{#ReleaseDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Attribs: hidden system
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch Nebras SofT Pos"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifsilent
