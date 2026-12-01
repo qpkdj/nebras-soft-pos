@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   build_and_release_windows:
-    name: بناء ونشر نسخة الويندوز (EXE Setup)
+    name: بناء ونشر نسخة الويندوز (EXE)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -44,12 +44,60 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Windows folder exists
+      - name: Prepare Windows Folder and App Icon (ICO)
         shell: pwsh
         run: |
-          if (!(Test-Path "windows")) {
-            flutter create . --platforms=windows
+          flutter config --enable-windows-desktop
+          if (!(Test-Path "windows\CMakeLists.txt")) {
+            flutter create --platforms=windows --force .
           }
+          $resDir = "windows\runner\resources"
+          if (!(Test-Path $resDir)) {
+            New-Item -ItemType Directory -Path $resDir -Force | Out-Null
+          }
+          $icoDest = Join-Path $resDir "app_icon.ico"
+
+          Add-Type -AssemblyName System.Drawing
+          if (Test-Path "app_icon.png") {
+            $srcBmp = [System.Drawing.Bitmap]::FromFile("app_icon.png")
+            $resized = New-Object System.Drawing.Bitmap($srcBmp, 256, 256)
+            $ms = New-Object System.IO.MemoryStream
+            $resized.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $pngBytes = $ms.ToArray()
+          } else {
+            $bmp = New-Object System.Drawing.Bitmap(256, 256)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $g.Clear([System.Drawing.Color]::FromArgb(21, 69, 181))
+            $font = New-Object System.Drawing.Font("Arial", 92, [System.Drawing.FontStyle]::Bold)
+            $brush = [System.Drawing.Brushes]::White
+            $sf = New-Object System.Drawing.StringFormat
+            $sf.Alignment = [System.Drawing.StringAlignment]::Center
+            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
+            $rect = New-Object System.Drawing.RectangleF(0, 0, 256, 256)
+            $g.DrawString("NS", $font, $brush, $rect, $sf)
+            $g.Dispose()
+            $ms = New-Object System.IO.MemoryStream
+            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $pngBytes = $ms.ToArray()
+          }
+
+          $icoStream = New-Object System.IO.MemoryStream
+          $bw = New-Object System.IO.BinaryWriter($icoStream)
+          $bw.Write([UInt16]0)
+          $bw.Write([UInt16]1)
+          $bw.Write([UInt16]1)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([Byte]0)
+          $bw.Write([UInt16]1)
+          $bw.Write([UInt16]32)
+          $bw.Write([UInt32]$pngBytes.Length)
+          $bw.Write([UInt32]22)
+          $bw.Write($pngBytes)
+          $bw.Flush()
+          [System.IO.File]::WriteAllBytes($icoDest, $icoStream.ToArray())
 
       - name: Install dependencies
         run: flutter pub get
@@ -64,7 +112,7 @@ jobs:
           }
           exit 1
 
-      - name: Package Single Installer via Inno Setup
+      - name: Package Single EXE via Inno Setup
         shell: pwsh
         run: |
           $releaseDir = "build\windows\x64\runner\Release"
@@ -80,14 +128,6 @@ jobs:
             choco install innosetup -y
           }
           & $iscc "/DMyAppVersion=${{ steps.ver.outputs.clean_version }}" "/DMyAppExeName=$($exeFile.Name)" "/DReleaseDir=$releaseDir" installer.iss
-          attrib +h +s "installer_output" 2>$null
-
-      - name: Upload Windows Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-setup
-          path: installer_output/*.exe
-          if-no-files-found: error
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
