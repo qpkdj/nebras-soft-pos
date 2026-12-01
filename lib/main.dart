@@ -1170,7 +1170,6 @@ class _NsScannerViewfinderPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (4 من 10): خدمة الطباعة الحرارية والفواتير والسندات
 // =============================================================================
@@ -5327,7 +5326,6 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
       final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
       await pickedFile.copy(dbPath);
       await DatabaseHelper.instance.database;
-
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('تمت استعادة النسخة الاحتياطية بنجاح')),
