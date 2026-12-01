@@ -4741,7 +4741,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (10 من 10): التقارير، الإعدادات، وواجهة التفعيل (NSFP-)
+// ملف lib/main.dart — الجزء (10 من 10) المعدّل: التقارير، الإعدادات، وبوابة التفعيل
 // =============================================================================
 
 class ReportsScreen extends StatefulWidget {
@@ -5119,13 +5119,74 @@ class _AppStartupGateScreenState extends State<AppStartupGateScreen> {
     _bootApp();
   }
 
+  bool _isLicenseExpiredLocally(String? expiry) {
+    final clean = (expiry ?? '').trim();
+    if (clean.isEmpty || clean == '00000000' || clean.length != 8) {
+      return false;
+    }
+    final now = DateTime.now();
+    final today =
+        '${now.year.toString().padLeft(4, '0')}'
+        '${now.month.toString().padLeft(2, '0')}'
+        '${now.day.toString().padLeft(2, '0')}';
+    return today.compareTo(clean) > 0;
+  }
+
+  Future<bool> _isClockTampered(StrMap settings) async {
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final lastSeenMs = int.tryParse((settings['last_seen_timestamp'] ?? '').trim()) ?? 0;
+    const toleranceMs = 60 * 60 * 1000;
+
+    if (lastSeenMs > 0 && nowMs < (lastSeenMs - toleranceMs)) {
+      return true;
+    }
+    if (nowMs > lastSeenMs) {
+      await DatabaseHelper.instance.saveSetting('last_seen_timestamp', nowMs.toString());
+    }
+    return false;
+  }
+
   Future<void> _bootApp() async {
     try {
       await DatabaseHelper.instance.database;
-      final settings = await DatabaseHelper.instance.getSettingsMap();
-      final isActivated = (settings['is_activated'] ?? '0').trim() == '1';
+      var settings = await DatabaseHelper.instance.getSettingsMap();
+      bool isActivated = (settings['is_activated'] ?? '0').trim() == '1';
 
-      await Future.delayed(const Duration(milliseconds: 450));
+      if (isActivated) {
+        final savedSerial = (settings['activation_serial'] ?? '').trim();
+        final deviceId = (settings['device_hardware_id'] ?? '').trim();
+
+        // 1) الفحص الأونلاين عبر Supabase للمفاتيح غير الأوفلاين
+        if (savedSerial.isNotEmpty && !savedSerial.startsWith('NSACT-') && deviceId.isNotEmpty) {
+          final check = await OnlineActivationService.checkLicenseOnline(
+            licenseKey: savedSerial,
+            deviceId: deviceId,
+          );
+          if (!check.networkError && !check.isValid) {
+            await DatabaseHelper.instance.saveSetting('is_activated', '0');
+            isActivated = false;
+          } else {
+            // إعادة قراءة الإعدادات في حال تم تحديث license_expiry من السيرفر
+            settings = await DatabaseHelper.instance.getSettingsMap();
+          }
+        }
+
+        // 2) الفحص المحلي لتاريخ الانتهاء + كشف التلاعب بالوقت للتراخيص المؤقتة والمجانية
+        if (isActivated) {
+          final savedExpiry = (settings['license_expiry'] ?? '').trim();
+          final isTemporaryLicense = savedExpiry.isNotEmpty && savedExpiry != '00000000';
+          if (isTemporaryLicense) {
+            final clockTampered = await _isClockTampered(settings);
+            final expiredLocally = _isLicenseExpiredLocally(savedExpiry);
+            if (clockTampered || expiredLocally) {
+              await DatabaseHelper.instance.saveSetting('is_activated', '0');
+              isActivated = false;
+            }
+          }
+        }
+      }
+
+      await Future.delayed(const Duration(milliseconds: 400));
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
@@ -5281,7 +5342,6 @@ class OnlineActivationService {
   static const String _supabasePublishableKey =
       'sb_publishable_PEdJTNOK3EwUvFarWqlzBg_JG42WIbC';
 
-  // 1) دالة التفعيل الأونلاين (تُستدعى من شاشة تسجيل الدخول)
   static Future<({bool ok, String message, String? expiresAt})> activateOnline({
     required String licenseKey,
     required String deviceId,
@@ -5315,6 +5375,10 @@ class OnlineActivationService {
         await DatabaseHelper.instance.saveSetting('is_activated', '1');
         await DatabaseHelper.instance.saveSetting('activation_serial', licenseKey.trim());
         await DatabaseHelper.instance.saveSetting('license_expiry', expiresAt);
+        await DatabaseHelper.instance.saveSetting(
+          'last_seen_timestamp',
+          DateTime.now().toUtc().millisecondsSinceEpoch.toString(),
+        );
         return (ok: true, message: 'تم التفعيل بنجاح عبر السيرفر', expiresAt: expiresAt);
       }
 
@@ -5334,7 +5398,6 @@ class OnlineActivationService {
     }
   }
 
-  // 2) دالة الفحص الدوري (تُستدعى عند تشغيل البرنامج في AppStartupGateScreen)
   static Future<({bool isValid, bool networkError, String message})> checkLicenseOnline({
     required String licenseKey,
     required String deviceId,
@@ -5364,20 +5427,19 @@ class OnlineActivationService {
         return (isValid: true, networkError: false, message: 'الترخيص ساري المفعول');
       }
 
-      // السيرفر أكد أن الترخيص موقوف أو منتهي أو غير مطابق للجهاز
       return (
         isValid: false,
         networkError: false,
         message: (data['message'] ?? 'تم إيقاف الترخيص').toString(),
       );
     } catch (_) {
-      // في حال انقطاع الإنترنت نسمح للبرنامج بالعمل أوفلاين
       return (isValid: true, networkError: true, message: 'وضع عدم الاتصال');
     } finally {
       client.close(force: true);
     }
   }
 }
+
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -5386,11 +5448,9 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  // معرّفات المطور المخفية تماماً عن واجهة المستخدم
   static const String _hiddenTelegramUser = 'Nebras_SofT';
   static const String _hiddenWhatsAppNumber = '967735114406';
 
-  // المفتاح العام لتطبيق توليد السريالات (Ed25519)
   static const String _ed25519PublicKeyBase64 =
       'X8jSVCQEgtRmLiSW6M/F3vmTN233FDo8aIZB7uqOqYI=';
 
@@ -5446,7 +5506,6 @@ class _LoginScreenState extends State<LoginScreen> {
       id = 'NSFP-${hex.substring(0, 4)}-${hex.substring(4, 8)}-${hex.substring(8, 12)}';
       await DatabaseHelper.instance.saveSetting('device_hardware_id', id);
     } else if (!id.startsWith('NSFP-')) {
-      // تحويل أي بصمة قديمة تبدأ بـ NS- إلى NSFP- تلقائياً
       id = id.startsWith('NS-') ? id.replaceFirst('NS-', 'NSFP-') : 'NSFP-$id';
       await DatabaseHelper.instance.saveSetting('device_hardware_id', id);
     }
@@ -5454,6 +5513,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
     setState(() {
       _deviceId = id;
+      // نترك الحقول فارغة للمستخدم الجديد، ولا نملؤها إلا إذا كان قد أدخلها بنفسه سابقاً
       _nameCtrl.text = (settings['owner_name'] ?? '').trim();
       _phoneCtrl.text = (settings['owner_phone'] ?? '').trim();
     });
@@ -5473,9 +5533,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<bool> _validateBasicFields() async {
     final name = _nameCtrl.text.trim();
     final phone = _phoneCtrl.text.trim();
-    if (name.isEmpty || phone.length < 7) {
+    if (name.length < 3 || phone.length < 7) {
       setState(() {
-        _errorText = 'يرجى إدخال الاسم ورقم الجوال بشكل صحيح قبل إرسال الطلب';
+        _errorText = 'يرجى إدخال الاسم الكامل (3 أحرف على الأقل) ورقم الجوال الصحيح';
       });
       return false;
     }
@@ -5513,7 +5573,7 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
- Future<bool> _verifyEd25519Serial(String serialInput) async {
+  Future<bool> _verifyEd25519Serial(String serialInput) async {
     final cleanSerial = serialInput.trim();
     if (cleanSerial.isEmpty) return false;
 
@@ -5521,7 +5581,6 @@ class _LoginScreenState extends State<LoginScreen> {
     final publicKey = SimplePublicKey(pubKeyBytes, type: KeyPairType.ed25519);
     final algorithm = Ed25519();
 
-    // 1) دعم صيغة مولّد نبراس: NSACT-YYYYMMDD-SIGNATURE
     if (cleanSerial.startsWith('NSACT-')) {
       final firstDash = cleanSerial.indexOf('-');
       final secondDash = cleanSerial.indexOf('-', firstDash + 1);
@@ -5529,7 +5588,6 @@ class _LoginScreenState extends State<LoginScreen> {
         final expiryStr = cleanSerial.substring(firstDash + 1, secondDash).trim();
         final sigPart = cleanSerial.substring(secondDash + 1).trim();
 
-        // التحقق من تاريخ الانتهاء (00000000 = دائم)
         if (expiryStr != '00000000' && expiryStr.length == 8) {
           final y = int.tryParse(expiryStr.substring(0, 4));
           final m = int.tryParse(expiryStr.substring(4, 6));
@@ -5570,7 +5628,6 @@ class _LoginScreenState extends State<LoginScreen> {
       }
     }
 
-    // 2) دعم صيغة payload.signature أو التوقيع المباشر
     if (cleanSerial.contains('.')) {
       final parts = cleanSerial.split('.');
       if (parts.length == 2) {
@@ -5609,6 +5666,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     return false;
   }
+
   Future<void> _verifyAndActivate() async {
     final entered = _serialCtrl.text.trim();
     if (entered.isEmpty) {
@@ -5616,13 +5674,16 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    // إجبار إدخال الاسم ورقم الجوال قبل التفعيل
+    if (!await _validateBasicFields()) return;
+
     setState(() {
       _verifying = true;
       _errorText = null;
     });
 
     try {
-      // 1) إذا كان السريال أوفلاين (NSACT-) نتحقق منه محلياً، وإلا نتحقق عبر السيرفر
+      // 1) التحقق الأونلاين عبر Supabase للمفاتيح غير الأوفلاين
       if (!entered.startsWith('NSACT-')) {
         final onlineRes = await OnlineActivationService.activateOnline(
           licenseKey: entered,
@@ -5631,9 +5692,8 @@ class _LoginScreenState extends State<LoginScreen> {
           ownerPhone: '${_selectedCountry.dialCode}${_phoneCtrl.text.trim()}',
         );
         if (onlineRes.ok) {
-          if (_nameCtrl.text.trim().isNotEmpty) {
-            await DatabaseHelper.instance.saveSetting('owner_name', _nameCtrl.text.trim());
-          }
+          await DatabaseHelper.instance.saveSetting('owner_name', _nameCtrl.text.trim());
+          await DatabaseHelper.instance.saveSetting('owner_phone', _phoneCtrl.text.trim());
           if (!mounted) return;
           Navigator.of(context).pushReplacement(
             MaterialPageRoute(builder: (_) => const HomeDashboardScreen()),
@@ -5654,9 +5714,12 @@ class _LoginScreenState extends State<LoginScreen> {
       if (isValid) {
         await DatabaseHelper.instance.saveSetting('is_activated', '1');
         await DatabaseHelper.instance.saveSetting('activation_serial', entered);
-        if (_nameCtrl.text.trim().isNotEmpty) {
-          await DatabaseHelper.instance.saveSetting('owner_name', _nameCtrl.text.trim());
-        }
+        await DatabaseHelper.instance.saveSetting('owner_name', _nameCtrl.text.trim());
+        await DatabaseHelper.instance.saveSetting('owner_phone', _phoneCtrl.text.trim());
+        await DatabaseHelper.instance.saveSetting(
+          'last_seen_timestamp',
+          DateTime.now().toUtc().millisecondsSinceEpoch.toString(),
+        );
         if (!mounted) return;
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const HomeDashboardScreen()),
@@ -5676,6 +5739,7 @@ class _LoginScreenState extends State<LoginScreen> {
       });
     }
   }
+
   @override
   Widget build(BuildContext context) {
     return Directionality(
