@@ -1,8 +1,8 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.2.0"
 #endif
 #ifndef MyAppExeName
-  #define MyAppExeName "nebras_pos.exe"
+  #define MyAppExeName "nebras_soft_pos.exe"
 #endif
 #ifndef ReleaseDir
   #define ReleaseDir "build\windows\x64\runner\Release"
@@ -16,7 +16,7 @@ AppPublisher=Nebras SofT
 DefaultDirName={autopf}\NebrasSofT_Pos
 DisableProgramGroupPage=yes
 OutputDir=installer_output
-OutputBaseFilename=NibrasSoft_Setup_v{#MyAppVersion}
+OutputBaseFilename=NebrasSoft_Setup_v{#MyAppVersion}
 SetupIconFile=windows\runner\resources\app_icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
@@ -25,6 +25,8 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -38,8 +40,8 @@ Source: "{#ReleaseDir}\*.dll"; DestDir: "{app}"; Flags: ignoreversion; Attribs: 
 Source: "{#ReleaseDir}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs; Attribs: hidden system
 
 [Icons]
-Name: "{autoprograms}\Nebras SofT Pos"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\Nebras SofT Pos"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\Nebras SofT Pos"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\Nebras SofT Pos"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch Nebras SofT Pos"; Flags: nowait postinstall skipifsilent
