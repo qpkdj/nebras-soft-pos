@@ -7,14 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'رقم الإصدار الجديد (مثال: v1.1.0)'
+        description: 'رقم الإصدار الجديد (مثال: v1.2.0)'
         required: true
-        default: 'v1.1.0'
+        default: 'v1.2.0'
         type: string
       release_notes:
         description: 'ملخص التحديثات الجديدة في هذا الإصدار'
         required: false
-        default: 'إصدار جديد لنظام Nebras SofT Pos لنظام ويندوز (64-bit).'
+        default: 'إصدار محدث لنظام Nebras SofT Pos لنظام ويندوز (64-bit) يتضمن دعم قارئ الباركود USB والباركود التسلسلي وعداد المتبقي ومساعد نبراس الذكي.'
         type: string
 
 permissions:
@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   build_and_release_windows:
-    name: بناء ونشر نسخة الويندوز (EXE)
+    name: بناء ونشر نسخة الويندوز المحدثة
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -44,13 +44,17 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare Windows Folder and App Icon (ICO)
+      - name: Prepare Windows Folder and Multi-Size App Icon (ICO)
         shell: pwsh
         run: |
           flutter config --enable-windows-desktop
           if (!(Test-Path "windows\CMakeLists.txt")) {
             flutter create --platforms=windows .
           }
+          if (Test-Path "build\windows") {
+            Remove-Item -Path "build\windows" -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
           $resDir = "windows\runner\resources"
           if (!(Test-Path $resDir)) {
             New-Item -ItemType Directory -Path $resDir -Force | Out-Null
@@ -59,17 +63,13 @@ jobs:
 
           Add-Type -AssemblyName System.Drawing
           if (Test-Path "app_icon.png") {
-            $srcBmp = [System.Drawing.Bitmap]::FromFile("app_icon.png")
-            $resized = New-Object System.Drawing.Bitmap($srcBmp, 256, 256)
-            $ms = New-Object System.IO.MemoryStream
-            $resized.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-            $pngBytes = $ms.ToArray()
+            $baseBmp = [System.Drawing.Bitmap]::FromFile("app_icon.png")
           } else {
-            $bmp = New-Object System.Drawing.Bitmap(256, 256)
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $baseBmp = New-Object System.Drawing.Bitmap(256, 256)
+            $g = [System.Drawing.Graphics]::FromImage($baseBmp)
             $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
             $g.Clear([System.Drawing.Color]::FromArgb(21, 69, 181))
-            $font = New-Object System.Drawing.Font("Arial", 92, [System.Drawing.FontStyle]::Bold)
+            $font = New-Object System.Drawing.Font("Arial", 96, [System.Drawing.FontStyle]::Bold)
             $brush = [System.Drawing.Brushes]::White
             $sf = New-Object System.Drawing.StringFormat
             $sf.Alignment = [System.Drawing.StringAlignment]::Center
@@ -77,27 +77,57 @@ jobs:
             $rect = New-Object System.Drawing.RectangleF(0, 0, 256, 256)
             $g.DrawString("NS", $font, $brush, $rect, $sf)
             $g.Dispose()
-            $ms = New-Object System.IO.MemoryStream
-            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-            $pngBytes = $ms.ToArray()
           }
+
+          $sizes = @(256, 64, 48, 32, 16)
+          $pngFrames = @()
+          foreach ($sz in $sizes) {
+            $resized = New-Object System.Drawing.Bitmap($sz, $sz)
+            $rg = [System.Drawing.Graphics]::FromImage($resized)
+            $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $rg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+            $rg.DrawImage($baseBmp, 0, 0, $sz, $sz)
+            $rg.Dispose()
+
+            $ms = New-Object System.IO.MemoryStream
+            $resized.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+            $pngFrames += ,($ms.ToArray())
+            $resized.Dispose()
+            $ms.Dispose()
+          }
+          $baseBmp.Dispose()
 
           $icoStream = New-Object System.IO.MemoryStream
           $bw = New-Object System.IO.BinaryWriter($icoStream)
+          $count = $sizes.Count
           $bw.Write([UInt16]0)
           $bw.Write([UInt16]1)
-          $bw.Write([UInt16]1)
-          $bw.Write([Byte]0)
-          $bw.Write([Byte]0)
-          $bw.Write([Byte]0)
-          $bw.Write([Byte]0)
-          $bw.Write([UInt16]1)
-          $bw.Write([UInt16]32)
-          $bw.Write([UInt32]$pngBytes.Length)
-          $bw.Write([UInt32]22)
-          $bw.Write($pngBytes)
+          $bw.Write([UInt16]$count)
+
+          $offset = 6 + (16 * $count)
+          for ($i = 0; $i -lt $count; $i++) {
+            $sz = $sizes[$i]
+            $wByte = if ($sz -ge 256) { [Byte]0 } else { [Byte]$sz }
+            $hByte = if ($sz -ge 256) { [Byte]0 } else { [Byte]$sz }
+            $bytes = $pngFrames[$i]
+            $bw.Write($wByte)
+            $bw.Write($hByte)
+            $bw.Write([Byte]0)
+            $bw.Write([Byte]0)
+            $bw.Write([UInt16]1)
+            $bw.Write([UInt16]32)
+            $bw.Write([UInt32]$bytes.Length)
+            $bw.Write([UInt32]$offset)
+            $offset += $bytes.Length
+          }
+
+          for ($i = 0; $i -lt $count; $i++) {
+            $bw.Write($pngFrames[$i])
+          }
           $bw.Flush()
           [System.IO.File]::WriteAllBytes($icoDest, $icoStream.ToArray())
+          $bw.Dispose()
+          $icoStream.Dispose()
 
       - name: Install dependencies
         run: flutter pub get
@@ -134,7 +164,7 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: "النظام المحاسبي - نبراس SofT (${{ steps.ver.outputs.tag }})"
-          body: ${{ github.event_name == 'workflow_dispatch' && inputs.release_notes || 'إصدار جديد لنظام Nebras SofT Pos لنظام ويندوز (64-bit).' }}
+          body: ${{ github.event_name == 'workflow_dispatch' && inputs.release_notes || 'إصدار محدث لنظام Nebras SofT Pos لنظام ويندوز (64-bit).' }}
           generate_release_notes: true
           files: installer_output/*.exe
           make_latest: true
