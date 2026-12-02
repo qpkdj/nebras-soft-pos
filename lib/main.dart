@@ -30,6 +30,7 @@ typedef DbRows = List<DbRow>;
 typedef StrMap = Map<String, String>;
 typedef WalletConfigs = Map<String, StrMap>;
 typedef NumMap = Map<String, double>;
+typedef IntMap = Map<String, int>;
 typedef StrMatrix = List<List<String>>;
 
 final ValueNotifier<bool> nebrasBotVisible = ValueNotifier<bool>(false);
@@ -518,7 +519,7 @@ class DatabaseHelper {
     await batch.commit(noResult: true);
   }
 
-  Future> getSerialPackStats(int productId) async {
+  Future<IntMap> getSerialPackStats(int productId) async {
     final db = await database;
     final rows = await db.rawQuery('''
       SELECT
@@ -4151,6 +4152,7 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     );
   }
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (8 من 10): شاشة إدارة المخزون والأصناف (InventoryScreen)
 // =============================================================================
@@ -4595,7 +4597,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                       '${(prod['barcode'] ?? '').toString().isNotEmpty ? ' • باركود: ${prod['barcode']}' : ''}',
                                       style: const TextStyle(fontSize: 12.5),
                                     ),
-                                    FutureBuilder>(
+                                    FutureBuilder<IntMap>(
                                       future: DatabaseHelper.instance.getSerialPackStats(pid),
                                       builder: (_, snap) {
                                         final total = snap.data?['total'] ?? 0;
