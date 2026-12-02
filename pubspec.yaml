@@ -1,5 +1,5 @@
 name: nebras_soft_pos
-description: "النظام المحاسبي ونقطة البيع - نبراس SofT (يدعم العمل أوفلاين وقارئ الباركود USB والباركود التسلسلي)."
+description: "النظام المحاسبي ونقطة البيع - نبراس SofT"
 publish_to: 'none'
 
 version: 1.2.0+1
@@ -10,11 +10,22 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
   cupertino_icons: ^1.0.8
   sqflite: ^2.3.3+1
   sqflite_common_ffi: ^2.3.3
   path_provider: ^2.1.4
   path: ^1.9.0
+  cryptography: ^2.7.0
+  file_picker: ^8.1.2
+  mobile_scanner: ^5.2.3
+  pdf: ^3.11.1
+  permission_handler: ^11.3.1
+  printing: ^5.13.2
+  share_plus: ^10.0.2
+  speech_to_text: ^7.0.0
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:
