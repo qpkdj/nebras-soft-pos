@@ -1,24 +1,16 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 
-class _ChatMessage {
+class _BotMessage {
   final String text;
   final bool isUser;
-  final DateTime time;
-
-  const _ChatMessage({
-    required this.text,
-    required this.isUser,
-    required this.time,
-  });
+  const _BotMessage({required this.text, required this.isUser});
 }
 
-class SmartAssistantEngine {
+class NebrasSmartEngine {
   final Random _random = Random();
 
-  String _pick(List<String> options) {
-    return options[_random.nextInt(options.length)];
-  }
+  String _pick(List<String> list) => list[_random.nextInt(list.length)];
 
   String _normalize(String input) {
     return input
@@ -33,402 +25,280 @@ class SmartAssistantEngine {
         .trim();
   }
 
-  bool _containsAny(String text, List<String> keywords) {
-    for (final kw in keywords) {
-      if (text.contains(_normalize(kw))) return true;
+  bool _has(String text, List<String> words) {
+    for (final w in words) {
+      if (text.contains(_normalize(w))) return true;
     }
     return false;
   }
 
-  String reply(String userMessage, {DateTime? now}) {
-    final clean = _normalize(userMessage);
+  String reply(String input) {
+    final clean = _normalize(input);
     if (clean.isEmpty) {
       return _pick([
-        'أهلاً بك، اكتب سؤالك أو الأمر الذي تريد تنفيذه في النظام.',
-        'أنا جاهز يا غالي، كيف أقدر أساعدك اليوم؟',
+        'أهلاً بك يا غالي، اكتب سؤالك أو تحيتك وأنا جاهز.',
+        'تحت أمرك، كيف أقدر أساعدك في النظام اليوم؟',
       ]);
     }
 
-    // 1. أسئلة الهوية والمصمّم
-    if (_containsAny(clean, [
-      'من صممك',
-      'مين صممك',
-      'من برمجك',
-      'مين برمجك',
-      'من طورك',
-      'مين طورك',
-      'صانعك',
-      'مطورك',
+    if (_has(clean, [
+      'من صممك', 'مين صممك', 'من برمجك', 'مين برمجك',
+      'من طورك', 'مين طورك', 'صانعك', 'مطورك',
     ])) {
-      return 'لقد صممني المهندس أبو نبراس أحمد البدوي، لأكون مساعداً ذكياً لنظام Nebras SofT Pos وأخدمك في أعمالك اليومية.';
+      return 'لقد صممني المهندس أبو نبراس أحمد البدوي، لأكون المساعد الذكي لنظام Nebras SofT Pos وأخدمك في أعمالك اليومية.';
     }
 
-    if (_containsAny(clean, [
-      'من انت',
-      'مين انت',
-      'ما اسمك',
-      'شو اسمك',
-      'عرفني عنك',
-    ])) {
-      return 'أنا المساعد الذكي لنظام Nebras SofT Pos، وقد صممني المهندس أبو نبراس أحمد البدوي لمساعدتك في إدارة المبيعات والمخزون والباركود والإجابة عن استفساراتك.';
+    if (_has(clean, ['من انت', 'مين انت', 'ما اسمك', 'شو اسمك', 'عرفني عنك'])) {
+      return 'أنا مساعد نبراس الذكي، صممني المهندس أبو نبراس أحمد البدوي لمساعدتك في المبيعات والمخزون والباركود والإجابة عن استفساراتك.';
     }
 
-    // 2. التحيات الصباحية والمسائية والسلام
-    final hour = (now ?? DateTime.now()).hour;
-    final timeGreeting =
-        hour < 12 ? 'صباح الخير والبركة' : 'مساء الخير والسرور';
+    final hour = DateTime.now().hour;
+    final period = hour < 12 ? 'صباح الخير والبركة' : 'مساء الخير والسرور';
 
-    if (_containsAny(
-        clean, ['صباح الخير', 'صباح النور', 'صباح الفل', 'يسعد صباحك'])) {
+    if (_has(clean, ['صباح الخير', 'صباح النور', 'صباح الفل', 'يسعد صباحك'])) {
       return _pick([
-        'صباح النور والسرور! أهلاً بك في Nebras SofT Pos، كيف نبدأ يومنا اليوم؟',
-        'صباح الخير والبركة، جعل الله صباحك مليئاً بالرزق والتوفيق. كيف أقدر أساعدك؟',
+        'صباح النور والسرور! أهلاً بك في Nebras SofT Pos، يومك سعيد ومليء بالرزق.',
+        'صباح الفل والياسمين، كيف نبدأ شغلنا اليوم؟',
       ]);
     }
 
-    if (_containsAny(clean, [
-      'مساء الخير',
-      'مساء النور',
-      'مساء الفل',
-      'مساء الجمال',
-      'يسعد مساك',
-      'مساكم الله بالخير',
-    ])) {
+    if (_has(clean, ['مساء الخير', 'مساء النور', 'مساء الفل', 'مساء الجمال', 'يسعد مساك'])) {
       return _pick([
-        'مساء الفل والياسمين! أهلاً بك، كيف أقدر أخدمك في النظام الآن؟',
-        'مساء النور والسرور، يعطيك العافية. بأي شيء أساعدك اليوم؟',
+        'مساء الفل والياسمين! نورت النظام، كيف أقدر أخدمك الآن؟',
+        'مساء النور والسرور، يعطيك العافية. آمرني بما تحتاجه.',
       ]);
     }
 
-    if (_containsAny(clean, [
-      'السلام عليكم',
-      'سلام عليكم',
-      'وعليكم السلام',
-      'مرحبا',
-      'اهلا',
-      'اهلين',
-      'هلا',
-      'هاي',
-      'hello',
-      'hi',
-    ])) {
+    if (_has(clean, ['السلام عليكم', 'سلام عليكم', 'مرحبا', 'اهلا', 'اهلين', 'هلا', 'هاي', 'hello', 'hi'])) {
       return _pick([
-        'وعليكم السلام ورحمة الله وبركاته! $timeGreeting، أهلاً بك في Nebras SofT Pos.',
-        'أهلاً وسهلاً بك! نورت النظام، كيف أقدر أساعدك اليوم؟',
+        'وعليكم السلام ورحمة الله وبركاته! $period، أهلاً بك في Nebras SofT Pos.',
+        'أهلاً وسهلاً بك يا غالي، كيف أقدر أساعدك اليوم؟',
       ]);
     }
 
-    // 3. الاطمئنان والشكر وكلمات التقدير
-    if (_containsAny(clean, [
-      'كيف حالك',
-      'كيفك',
-      'شلونك',
-      'عامل ايه',
-      'اخبارك',
-      'كيف امورك',
-    ])) {
+    if (_has(clean, ['كيف حالك', 'كيفك', 'شلونك', 'اخبارك', 'عامل ايه'])) {
       return _pick([
-        'الحمد لله بأتم حال وجاهز لخدمتك! وأنت كيف حالك وكيف سير العمل اليوم؟',
-        'بخير وعافية ما دام شغلك ماشي تمام، آمرني بما تحتاجه.',
+        'الحمد لله بأتم حال وجاهز لخدمتك! وأنت كيف حالك وكيف الشغل اليوم؟',
+        'بخير وعافية ما دام شغلك ماشي تمام، كيف أساعدك؟',
       ]);
     }
 
-    if (_containsAny(clean, [
-      'شكرا',
-      'مشكور',
-      'تسلم',
-      'يعطيك العافيه',
-      'بارك الله فيك',
-      'احسنت',
-      'رائع',
-      'ممتاز',
-      'تمام',
-    ])) {
+    if (_has(clean, ['شكرا', 'مشكور', 'تسلم', 'يعطيك العافيه', 'بارك الله فيك', 'احسنت', 'ممتاز'])) {
       return _pick([
         'العفو يا غالي، هذا واجبي ودائماً في الخدمة.',
-        'الله يعافيك ويسلمك، ولو احتجت أي شيء ثاني أنا موجود.',
-        'على الرحب والسعة، بالتوفيق في عملك.',
+        'الله يعافيك ويسلمك، بالتوفيق في عملك.',
       ]);
     }
 
-    // 4. ردود تمهيدية وحشو ذكي لطلبات العمل
-    if (_containsAny(clean, ['انتظر', 'لحظه', 'ثواني', 'طيب', 'حسنا'])) {
-      return _pick([
-        'خذ راحتك، أنا جاهز متى ما تحب نكمل.',
-        'تمام، منتظرك؛ قل لي وش الخطوة الجاية.',
-      ]);
+    if (_has(clean, ['باركود', 'كرتون', 'تسلسلي', 'usb', 'ماسح'])) {
+      return 'أبشر! يدعم النظام الباركود الموحّد والباركود التسلسلي لكل حبة في الكرتون (1 ← العدد)، مع تنبيه تلقائي للباركود المباع وعداد المتبقي ودعم قارئ USB.';
     }
 
-    // 5. ربط سياقي سريع بمزايا النظام المحاسبي
-    if (_containsAny(
-        clean, ['باركود', 'كرتون', 'تسلسلي', 'ماسح', 'usb'])) {
-      return 'أبشر، يدعم النظام الباركود الموحّد والباركود التسلسلي للكرتون من 1 إلى العدد المطلوب، مع تتبع المتبقي وقارئ الباركود USB على الويندوز.';
+    if (_has(clean, ['فاتوره', 'مبيعات', 'مخزون', 'منتج', 'محفظه'])) {
+      return 'تمام، يمكنك إدارة المبيعات والمخزون والمحافظ الإلكترونية من القائمة الرئيسية؛ حدّد ما تريده لأرشدك فوراً.';
     }
 
-    if (_containsAny(clean, ['فاتوره', 'مبيعات', 'مخزون', 'منتج', 'صنف'])) {
-      return 'تمام، يمكنك إدارة الأصناف والكميات والفواتير مباشرة من القوائم الرئيسية؛ حدّد العملية التي تريدها لأرشدك إليها.';
-    }
-
-    // 6. رد افتراضي لطيف يحافظ على الانسيابية
     return _pick([
-      'وصلت فكرتك يا غالي؛ وضّح لي المطلوب بدقة أكثر وسأساعدك فيه مباشرة.',
-      'أهلاً بك، أقدر أساعدك في أمور النظام المحاسبي، الباركود، أو الردود السريعة—ماذا تقصد بالضبط؟',
+      'وصلت فكرتك يا غالي، وضّح لي المطلوب أكثر وسأساعدك مباشرة.',
+      'أهلاً بك، أقدر أساعدك في أمور النظام المحاسبي والباركود والردود السريعة—بماذا أخدمك؟',
     ]);
   }
 }
 
-/// يغلّف واجهة النظام الرئيسية فقط، ولا يظهر في شاشات الدخول أو الشاشات المؤقتة.
-class NebrasAssistantOverlay extends StatefulWidget {
-  final Widget child;
-  final bool showAssistant;
-  final SmartAssistantEngine? engine;
+class FloatingDraggableBotButton extends StatefulWidget {
+  final GlobalKey<NavigatorState> navigatorKey;
 
-  const NebrasAssistantOverlay({
+  const FloatingDraggableBotButton({
     super.key,
-    required this.child,
-    required this.showAssistant,
-    this.engine,
+    required this.navigatorKey,
   });
 
   @override
-  State<NebrasAssistantOverlay> createState() => _NebrasAssistantOverlayState();
+  State<FloatingDraggableBotButton> createState() => _FloatingDraggableBotButtonState();
 }
 
-class _NebrasAssistantOverlayState extends State<NebrasAssistantOverlay> {
-  late final SmartAssistantEngine _engine;
-  final TextEditingController _msgController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
+class _FloatingDraggableBotButtonState extends State<FloatingDraggableBotButton> {
+  final NebrasSmartEngine _engine = NebrasSmartEngine();
+  final TextEditingController _ctrl = TextEditingController();
+  final ScrollController _scroll = ScrollController();
 
+  Offset _offset = const Offset(16, 86);
   bool _isOpen = false;
-  Offset _botOffset = const Offset(16, 88);
-  final List<_ChatMessage> _messages = [
-    _ChatMessage(
-      text:
-          'أهلاً بك في نظام Nebras SofT Pos! أنا مساعدك الذكي على الطرف، اكتب تحيتك أو سؤالك في أي وقت.',
+  final List<_BotMessage> _messages = [
+    const _BotMessage(
+      text: 'أهلاً بك في Nebras SofT Pos! أنا مساعدك الذكي، اكتب تحيتك أو سؤالك في أي وقت.',
       isUser: false,
-      time: DateTime.now(),
     ),
   ];
 
   @override
-  void initState() {
-    super.initState();
-    _engine = widget.engine ?? SmartAssistantEngine();
-  }
-
-  @override
   void dispose() {
-    _msgController.dispose();
-    _scrollController.dispose();
+    _ctrl.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
-  void _sendText(String raw) {
+  void _send(String raw) {
     final text = raw.trim();
     if (text.isEmpty) return;
-
-    final replyText = _engine.reply(text, now: DateTime.now());
+    final ans = _engine.reply(text);
     setState(() {
-      _messages
-          .add(_ChatMessage(text: text, isUser: true, time: DateTime.now()));
-      _messages.add(
-          _ChatMessage(text: replyText, isUser: false, time: DateTime.now()));
-      _msgController.clear();
+      _messages.add(_BotMessage(text: text, isUser: true));
+      _messages.add(_BotMessage(text: ans, isUser: false));
+      _ctrl.clear();
     });
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent + 120,
-          duration: const Duration(milliseconds: 220),
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent + 120,
+          duration: const Duration(milliseconds: 200),
           curve: Curves.easeOut,
         );
       }
     });
   }
 
-  Widget _buildChatPanel(BuildContext context) {
-    return Positioned(
-      left: 16,
-      bottom: 84,
-      child: Material(
-        elevation: 10,
-        borderRadius: BorderRadius.circular(18),
-        color: Colors.white,
-        child: Container(
-          width: 340,
-          height: 410,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-                color: const Color(0xFF1545B5).withValues(alpha: 0.25)),
-          ),
-          child: Column(
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: const BoxDecoration(
-                  color: Color(0xFF1545B5),
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-                ),
-                child: Row(
-                  children: [
-                    const CircleAvatar(
-                      radius: 15,
-                      backgroundColor: Colors.white,
-                      child: Icon(Icons.smart_toy,
-                          color: Color(0xFF1545B5), size: 18),
-                    ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'مساعد نبراس الذكي',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                          Text(
-                            'متصل داخل النظام',
-                            style:
-                                TextStyle(color: Colors.white70, fontSize: 10.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close,
-                          color: Colors.white, size: 18),
-                      onPressed: () => setState(() => _isOpen = false),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
-                    ),
-                  ],
-                ),
-              ),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  children: [
-                    _QuickChip(
-                        label: 'مساء الفل',
-                        onTap: () => _sendText('مساء الفل')),
-                    const SizedBox(width: 6),
-                    _QuickChip(
-                        label: 'من صممك؟',
-                        onTap: () => _sendText('من صممك؟')),
-                    const SizedBox(width: 6),
-                    _QuickChip(
-                        label: 'الباركود التسلسلي',
-                        onTap: () =>
-                            _sendText('كيف يعمل الباركود التسلسلي؟')),
-                  ],
-                ),
-              ),
-              const Divider(height: 1),
-              Expanded(
-                child: ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.all(10),
-                  itemCount: _messages.length,
-                  itemBuilder: (_, index) {
-                    final m = _messages[index];
-                    return Align(
-                      alignment:
-                          m.isUser ? Alignment.centerRight : Alignment.centerLeft,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(vertical: 4),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 11, vertical: 8),
-                        constraints: const BoxConstraints(maxWidth: 250),
-                        decoration: BoxDecoration(
-                          color: m.isUser
-                              ? const Color(0xFF1545B5)
-                              : Colors.grey.shade100,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          m.text,
-                          style: TextStyle(
-                            color: m.isUser ? Colors.white : Colors.black87,
-                            fontSize: 12.5,
-                            height: 1.4,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const Divider(height: 1),
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _msgController,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: _sendText,
-                        decoration: InputDecoration(
-                          hintText: 'اكتب رسالتك هنا...',
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 9),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton.filled(
-                      style: IconButton.styleFrom(
-                        backgroundColor: const Color(0xFF1545B5),
-                      ),
-                      onPressed: () => _sendText(_msgController.text),
-                      icon:
-                          const Icon(Icons.send, size: 18, color: Colors.white),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    if (!widget.showAssistant) {
-      return widget.child;
-    }
-
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Stack(
         children: [
-          widget.child,
-          if (_isOpen) _buildChatPanel(context),
+          if (_isOpen)
+            Positioned(
+              left: 16,
+              bottom: 84,
+              child: Material(
+                elevation: 12,
+                borderRadius: BorderRadius.circular(18),
+                color: Colors.white,
+                child: Container(
+                  width: 330,
+                  height: 400,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFF1545B5).withAlpha(60)),
+                  ),
+                  child: Column(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF1545B5),
+                          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+                        ),
+                        child: Row(
+                          children: [
+                            const CircleAvatar(
+                              radius: 15,
+                              backgroundColor: Colors.white,
+                              child: Icon(Icons.smart_toy, color: Color(0xFF1545B5), size: 18),
+                            ),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'مساعد نبراس الذكي',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close, color: Colors.white, size: 18),
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              onPressed: () => setState(() => _isOpen = false),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        child: Row(
+                          children: [
+                            ActionChip(label: const Text('مساء الفل', style: TextStyle(fontSize: 11.5)), onPressed: () => _send('مساء الفل')),
+                            const SizedBox(width: 6),
+                            ActionChip(label: const Text('من صممك؟', style: TextStyle(fontSize: 11.5)), onPressed: () => _send('من صممك؟')),
+                            const SizedBox(width: 6),
+                            ActionChip(label: const Text('الباركود التسلسلي', style: TextStyle(fontSize: 11.5)), onPressed: () => _send('الباركود التسلسلي')),
+                          ],
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      Expanded(
+                        child: ListView.builder(
+                          controller: _scroll,
+                          padding: const EdgeInsets.all(10),
+                          itemCount: _messages.length,
+                          itemBuilder: (_, idx) {
+                            final m = _messages[idx];
+                            return Align(
+                              alignment: m.isUser ? Alignment.centerRight : Alignment.centerLeft,
+                              child: Container(
+                                margin: const EdgeInsets.symmetric(vertical: 4),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                constraints: const BoxConstraints(maxWidth: 245),
+                                decoration: BoxDecoration(
+                                  color: m.isUser ? const Color(0xFF1545B5) : const Color(0xFFF3F4F6),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  m.text,
+                                  style: TextStyle(
+                                    color: m.isUser ? Colors.white : Colors.black87,
+                                    fontSize: 12.5,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _ctrl,
+                                onSubmitted: _send,
+                                decoration: InputDecoration(
+                                  hintText: 'اكتب رسالتك...',
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            IconButton.filled(
+                              style: IconButton.styleFrom(backgroundColor: const Color(0xFF1545B5)),
+                              onPressed: () => _send(_ctrl.text),
+                              icon: const Icon(Icons.send, size: 18, color: Colors.white),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           Positioned(
-            left: _botOffset.dx,
-            bottom: _botOffset.dy,
+            left: _offset.dx,
+            bottom: _offset.dy,
             child: GestureDetector(
-              onPanUpdate: (details) {
+              onPanUpdate: (d) {
                 setState(() {
-                  final nextX =
-                      (_botOffset.dx + details.delta.dx).clamp(8.0, 280.0);
-                  final nextY =
-                      (_botOffset.dy - details.delta.dy).clamp(16.0, 520.0);
-                  _botOffset = Offset(nextX, nextY);
+                  _offset = Offset(
+                    (_offset.dx + d.delta.dx).clamp(8.0, 300.0),
+                    (_offset.dy - d.delta.dy).clamp(16.0, 520.0),
+                  );
                 });
               },
               onTap: () => setState(() => _isOpen = !_isOpen),
@@ -437,57 +307,22 @@ class _NebrasAssistantOverlayState extends State<NebrasAssistantOverlay> {
                 shape: const CircleBorder(),
                 color: const Color(0xFF1545B5),
                 child: Container(
-                  width: 56,
-                  height: 56,
+                  width: 54,
+                  height: 54,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(color: Colors.white, width: 2),
                   ),
                   child: Icon(
-                    _isOpen
-                        ? Icons.keyboard_arrow_down
-                        : Icons.smart_toy_rounded,
+                    _isOpen ? Icons.keyboard_arrow_down : Icons.smart_toy_rounded,
                     color: Colors.white,
-                    size: 28,
+                    size: 27,
                   ),
                 ),
               ),
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _QuickChip extends StatelessWidget {
-  final String label;
-  final VoidCallback onTap;
-
-  const _QuickChip({
-    required this.label,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: const Color(0xFF1545B5).withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: Color(0xFF1545B5),
-          ),
-        ),
       ),
     );
   }
