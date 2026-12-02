@@ -2,6 +2,7 @@
 // ملف lib/main.dart — الجزء (1 من 10)
 // =============================================================================
 
+import 'auto_updater.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -1559,6 +1560,9 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     super.initState();
     nebrasBotVisible.value = true;
     _loadDashboardData();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      NebrasAutoUpdater.checkForUpdates(context, silent: true);
+    });
   }
 
   Future<void> _loadDashboardData() async {
@@ -5654,6 +5658,20 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
                           ),
                         ],
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: Colors.white,
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFDBEAFE),
+                        child: Icon(Icons.system_update_alt_rounded, color: Color(0xFF1545B5)),
+                      ),
+                      title: const Text('التحقق من وجود تحديثات', style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text('الإصدار الحالي: v${NebrasAutoUpdater.currentVersion}'),
+                      trailing: const Icon(Icons.chevron_left),
+                      onTap: () => NebrasAutoUpdater.checkForUpdates(context, silent: false),
                     ),
                   ),
                 ],
