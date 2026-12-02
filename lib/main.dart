@@ -240,7 +240,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._internal();
 
   static const String _dbName = 'nebras_soft_pos.db';
-  static const int _dbVersion = 3;
+  static const int _dbVersion = 4;
   Database? _db;
 
   Future<Database> get database async {
@@ -315,6 +315,22 @@ class DatabaseHelper {
         image_path TEXT,
         is_active INTEGER DEFAULT 1
       )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS product_barcodes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        barcode TEXT NOT NULL UNIQUE,
+        serial_index INTEGER,
+        is_sold INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_product_barcodes_product_id
+      ON product_barcodes(product_id)
     ''');
 
     await db.execute('''
@@ -428,6 +444,22 @@ class DatabaseHelper {
         await db.execute(sql);
       } catch (_) {}
     }
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS product_barcodes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        barcode TEXT NOT NULL UNIQUE,
+        serial_index INTEGER,
+        is_sold INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_product_barcodes_product_id
+      ON product_barcodes(product_id)
+    ''');
   }
 
   Future<StrMap> getSettingsMap() async {
@@ -467,10 +499,57 @@ class DatabaseHelper {
     return db.insert('products', row);
   }
 
+  Future<void> insertSerialBarcodes(int productId, List<String> barcodes) async {
+    if (barcodes.isEmpty) return;
+    final db = await database;
+    final batch = db.batch();
+    for (int i = 0; i < barcodes.length; i++) {
+      batch.insert(
+        'product_barcodes',
+        {
+          'product_id': productId,
+          'barcode': barcodes[i],
+          'serial_index': i + 1,
+          'is_sold': 0,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future> getSerialPackStats(int productId) async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT
+        COUNT(*) AS total_serials,
+        SUM(CASE WHEN is_sold = 0 THEN 1 ELSE 0 END) AS remaining_serials,
+        SUM(CASE WHEN is_sold = 1 THEN 1 ELSE 0 END) AS sold_serials
+      FROM product_barcodes
+      WHERE product_id = ? AND serial_index IS NOT NULL
+    ''', [productId]);
+    final r = rows.isNotEmpty ? rows.first : <String, Object?>{};
+    return {
+      'total': int.tryParse((r['total_serials'] ?? 0).toString()) ?? 0,
+      'remaining': int.tryParse((r['remaining_serials'] ?? 0).toString()) ?? 0,
+      'sold': int.tryParse((r['sold_serials'] ?? 0).toString()) ?? 0,
+    };
+  }
+
   Future<DbRow?> findProductByBarcode(String barcode) async {
     final code = barcode.trim();
     if (code.isEmpty) return null;
     final db = await database;
+
+    final serialRows = await db.rawQuery('''
+      SELECT p.*, pb.barcode AS matched_barcode, pb.serial_index, pb.is_sold
+      FROM product_barcodes pb
+      INNER JOIN products p ON p.id = pb.product_id
+      WHERE pb.barcode = ? AND p.is_active = 1
+      LIMIT 1
+    ''', [code]);
+    if (serialRows.isNotEmpty) return serialRows.first;
+
     final rows = await db.query(
       'products',
       where: 'barcode = ? AND is_active = 1',
@@ -590,6 +669,16 @@ class DatabaseHelper {
           'cost_price': cost,
           'total': lineTotal,
         });
+
+        final serialCode = (item['serial_barcode'] ?? '').toString().trim();
+        if (serialCode.isNotEmpty) {
+          await txn.update(
+            'product_barcodes',
+            {'is_sold': 1},
+            where: 'barcode = ? AND serial_index IS NOT NULL',
+            whereArgs: [serialCode],
+          );
+        }
 
         if (prodId != null && qty > 0) {
           await txn.rawUpdate(
@@ -1316,9 +1405,7 @@ class ThermalPrintService {
     </head>
     <body>
       <div class="center">
-        <div class="store">$storeName</div>
-        ${storeAddress.isNotEmpty ? '<div class="sub">$storeAddress</div>' : ''}
-        ${storePhone.isNotEmpty ? '<div class="sub">هاتف: $storePhone</div>' : ''}
+        <div class="store">$storeName</div>${storeAddress.isNotEmpty ? '<div class="sub">$storeAddress</div>' : ''}${storePhone.isNotEmpty ? '<div class="sub">هاتف: $storePhone</div>' : ''}
       </div>
 
       <div class="badge">$invTitle</div>
@@ -1344,14 +1431,12 @@ class ThermalPrintService {
       </table>
 
       <div class="totals">
-        <div>المجموع الفرعي: <strong>${subtotal.toStringAsFixed(2)} $currency</strong></div>
-        ${discount > 0 ? '<div>الخصم: <strong>${discount.toStringAsFixed(2)} $currency</strong></div>' : ''}
-        ${tax > 0 ? '<div>الضريبة: <strong>${tax.toStringAsFixed(2)} $currency</strong></div>' : ''}
-        <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)} $currency</div>
-        <div>المدفوع: <strong>${paid.toStringAsFixed(2)} $currency</strong></div>
-        <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)} $currency</strong></div>
-        ${paymentMethod == 'wallet' ? '<div>الدفع الإلكتروني: <strong>$walletName</strong> (مرجع: $walletRef)</div>' : ''}
-        ${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
+        <div>المجموع الفرعي: <strong>${subtotal.toStringAsFixed(2)}$currency</strong></div>
+        ${discount > 0 ? '<div>الخصم: <strong>${discount.toStringAsFixed(2)} $currency</strong></div>' : ''}${tax > 0 ? '<div>الضريبة: <strong>${tax.toStringAsFixed(2)}$currency</strong></div>' : ''}
+        <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)}$currency</div>
+        <div>المدفوع: <strong>${paid.toStringAsFixed(2)}$currency</strong></div>
+        <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)}$currency</strong></div>
+        ${paymentMethod == 'wallet' ? '<div>الدفع الإلكتروني: <strong>$walletName</strong> (مرجع: $walletRef)</div>' : ''}${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
       </div>
 
       <div class="footer">
@@ -1431,8 +1516,7 @@ class ThermalPrintService {
       <div class="title">${_escapeHtml(title)}</div>
       <div>التاريخ: $formattedDate</div>
       <div>${_escapeHtml(partyLabel)}: <strong>${_escapeHtml(partyName)}</strong></div>
-      <div class="amount-box">المبلغ: ${amount.toStringAsFixed(2)} $currency</div>
-      ${remainingBalance != null ? '<div>الرصيد المتبقي: <strong>${remainingBalance.toStringAsFixed(2)} $currency</strong></div>' : ''}
+      <div class="amount-box">المبلغ: ${amount.toStringAsFixed(2)} $currency</div>${remainingBalance != null ? '<div>الرصيد المتبقي: <strong>${remainingBalance.toStringAsFixed(2)}$currency</strong></div>' : ''}
       ${notes.trim().isNotEmpty ? '<div>البيان: ${_escapeHtml(notes.trim())}</div>' : ''}
       <div class="center" style="margin-top:12px;border-top:1px dashed #000;padding-top:6px;font-size:11px;">
         Nebras SofT Pos
@@ -2013,7 +2097,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (محدّثة بالمحافظ وQR)
+// ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (محدّثة بالباركود التسلسلي والمحافظ وQR)
 // =============================================================================
 
 class SalesScreen extends StatefulWidget {
@@ -2103,13 +2187,39 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 
   void _addProductToCart(DbRow product, {double addQty = 1.0}) {
+    final isSerial = product['serial_index'] != null;
+    final isSold = (int.tryParse((product['is_sold'] ?? 0).toString()) ?? 0) == 1;
+    final matchedCode = (product['matched_barcode'] ?? '').toString();
+
+    if (isSerial && isSold) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFFDC2626),
+          content: Text('ممنوع: الباركود التسلسلي ($matchedCode) مباع مسبقاً!'),
+        ),
+      );
+      return;
+    }
+
+    if (isSerial && _cartItems.any((e) => e['serial_barcode'] == matchedCode)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('الباركود التسلسلي ($matchedCode) مضاف بالفعل في الفاتورة')),
+      );
+      return;
+    }
+
     final int? prodId = product['id'] as int?;
     final String name = (product['name'] ?? '').toString();
     final double availableStock = (product['stock_quantity'] as num?)?.toDouble() ?? 0.0;
     final double unitPrice = _getProductPriceForTier(product);
     final double costPrice = (product['purchase_price'] as num?)?.toDouble() ?? 0.0;
 
-    final existingIdx = _cartItems.indexWhere((item) => item['product_id'] == prodId && prodId != null);
+    final existingIdx = isSerial
+        ? -1
+        : _cartItems.indexWhere(
+            (item) => item['product_id'] == prodId && prodId != null && (item['serial_barcode'] ?? '').toString().isEmpty,
+          );
+
     if (existingIdx != -1) {
       final currentQty = (_cartItems[existingIdx]['quantity'] as num?)?.toDouble() ?? 0.0;
       final nextQty = currentQty + addQty;
@@ -2132,11 +2242,12 @@ class _SalesScreenState extends State<SalesScreen> {
       setState(() {
         _cartItems.add({
           'product_id': prodId,
-          'product_name': name,
-          'quantity': addQty,
+          'product_name': isSerial ? '$name ($matchedCode)' : name,
+          'serial_barcode': isSerial ? matchedCode : '',
+          'quantity': isSerial ? 1.0 : addQty,
           'unit_price': unitPrice,
           'cost_price': costPrice,
-          'total': double.parse((addQty * unitPrice).toStringAsFixed(2)),
+          'total': double.parse(((isSerial ? 1.0 : addQty) * unitPrice).toStringAsFixed(2)),
         });
       });
     }
@@ -4089,6 +4200,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
     final specialCtrl = TextEditingController(text: ((existing?['special_price'] as num?)?.toDouble() ?? 0.0).toString());
     final stockCtrl = TextEditingController(text: ((existing?['stock_quantity'] as num?)?.toDouble() ?? 0.0).toString());
     final minStockCtrl = TextEditingController(text: ((existing?['min_stock'] as num?)?.toDouble() ?? 2.0).toString());
+    final packCountCtrl = TextEditingController(text: '28');
+    bool enableSerial = false;
     int? selectedCatId = existing?['category_id'] as int? ?? (_categories.isNotEmpty ? _categories.first['id'] as int? : null);
 
     await showDialog<void>(
@@ -4228,11 +4341,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         Expanded(
                           child: TextField(
                             controller: stockCtrl,
+                            enabled: !enableSerial,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
-                              labelText: 'الكمية المتوفرة',
+                            decoration: InputDecoration(
+                              labelText: enableSerial ? 'الكمية (حسب الكرتون)' : 'الكمية المتوفرة',
                               isDense: true,
-                              border: OutlineInputBorder(),
+                              border: const OutlineInputBorder(),
                             ),
                           ),
                         ),
@@ -4250,6 +4364,28 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         ),
                       ],
                     ),
+                    if (!isEdit) ...[
+                      const SizedBox(height: 8),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'باركود تسلسلي لكل حبة (1 ← العدد)',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.bold),
+                        ),
+                        value: enableSerial,
+                        onChanged: (v) => setDialogState(() => enableSerial = v),
+                      ),
+                      if (enableSerial)
+                        TextField(
+                          controller: packCountCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'عدد الحبات في الكرتون (مثال: 28)',
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -4273,15 +4409,24 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 onPressed: () async {
                   final name = nameCtrl.text.trim();
                   if (name.isEmpty) return;
+                  final packCount = int.tryParse(packCountCtrl.text.trim()) ?? 0;
+                  final finalQty = (!isEdit && enableSerial && packCount > 0)
+                      ? packCount.toDouble()
+                      : (double.tryParse(stockCtrl.text.trim()) ?? 0.0);
+
+                  final baseBarcode = barcodeCtrl.text.trim().isEmpty
+                      ? '${DateTime.now().millisecondsSinceEpoch}'
+                      : barcodeCtrl.text.trim();
+
                   final data = <String, Object?>{
                     'name': name,
                     'category_id': selectedCatId,
-                    'barcode': barcodeCtrl.text.trim(),
+                    'barcode': baseBarcode,
                     'purchase_price': double.tryParse(costCtrl.text.trim()) ?? 0.0,
                     'sale_price': double.tryParse(saleCtrl.text.trim()) ?? 0.0,
                     'wholesale_price': double.tryParse(wholesaleCtrl.text.trim()) ?? 0.0,
                     'special_price': double.tryParse(specialCtrl.text.trim()) ?? 0.0,
-                    'stock_quantity': double.tryParse(stockCtrl.text.trim()) ?? 0.0,
+                    'stock_quantity': finalQty,
                     'min_stock': double.tryParse(minStockCtrl.text.trim()) ?? 2.0,
                     'is_active': 1,
                   };
@@ -4289,7 +4434,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   if (isEdit) {
                     await db.update('products', data, where: 'id = ?', whereArgs: [existing['id']]);
                   } else {
-                    await DatabaseHelper.instance.insertProduct(data);
+                    final newId = await DatabaseHelper.instance.insertProduct(data);
+                    if (enableSerial && packCount > 0) {
+                      final serials = List<String>.generate(packCount, (i) => '$baseBarcode-${i + 1}');
+                      await DatabaseHelper.instance.insertSerialBarcodes(newId, serials);
+                      await CsvExportService.writeCsvAndShare(
+                        fileNamePrefix: 'serial_barcodes_$name',
+                        headers: const ['التسلسل', 'اسم الصنف', 'الباركود', 'السعر'],
+                        rows: List.generate(
+                          serials.length,
+                          (i) => ['${i + 1}', name, serials[i], saleCtrl.text.trim()],
+                        ),
+                        shareSubject: 'باركودات $name التسلسلية',
+                      );
+                    }
                   }
                   if (ctx.mounted) Navigator.of(ctx).pop();
                   await _loadInventory();
@@ -4406,6 +4564,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           separatorBuilder: (_, __) => const SizedBox(height: 6),
                           itemBuilder: (_, idx) {
                             final prod = items[idx];
+                            final pid = prod['id'] as int;
                             final stock = (prod['stock_quantity'] as num?)?.toDouble() ?? 0.0;
                             final minStock = (prod['min_stock'] as num?)?.toDouble() ?? 2.0;
                             final isLow = stock <= minStock;
@@ -4428,10 +4587,34 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   (prod['name'] ?? '').toString(),
                                   style: const TextStyle(fontWeight: FontWeight.bold),
                                 ),
-                                subtitle: Text(
-                                  'شراء: ${cost.toStringAsFixed(1)} | بيع: ${sale.toStringAsFixed(1)} $_currencySymbol'
-                                  '${(prod['barcode'] ?? '').toString().isNotEmpty ? ' • باركود: ${prod['barcode']}' : ''}',
-                                  style: const TextStyle(fontSize: 12.5),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'شراء: ${cost.toStringAsFixed(1)} | بيع: ${sale.toStringAsFixed(1)} $_currencySymbol'
+                                      '${(prod['barcode'] ?? '').toString().isNotEmpty ? ' • باركود: ${prod['barcode']}' : ''}',
+                                      style: const TextStyle(fontSize: 12.5),
+                                    ),
+                                    FutureBuilder>(
+                                      future: DatabaseHelper.instance.getSerialPackStats(pid),
+                                      builder: (_, snap) {
+                                        final total = snap.data?['total'] ?? 0;
+                                        final rem = snap.data?['remaining'] ?? 0;
+                                        if (total <= 0) return const SizedBox.shrink();
+                                        return Padding(
+                                          padding: const EdgeInsets.only(top: 2),
+                                          child: Text(
+                                            'المتبقي من الكرتون: $rem من $total حبة',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: rem == 0 ? const Color(0xFFDC2626) : const Color(0xFF15803D),
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ],
                                 ),
                                 trailing: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
