@@ -2130,7 +2130,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
   }
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (محدّثة بالباركود التسلسلي والمحافظ وQR)
 // =============================================================================
@@ -4455,49 +4454,76 @@ class _InventoryScreenState extends State<InventoryScreen> {
               FilledButton(
                 onPressed: () async {
                   final name = nameCtrl.text.trim();
-                  if (name.isEmpty) return;
-                  final packCount = int.tryParse(packCountCtrl.text.trim()) ?? 0;
-                  final finalQty = (!isEdit && enableSerial && packCount > 0)
-                      ? packCount.toDouble()
-                      : (double.tryParse(stockCtrl.text.trim()) ?? 0.0);
+                  if (name.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('يرجى إدخال اسم الصنف أولاً')),
+                    );
+                    return;
+                  }
 
-                  final baseBarcode = barcodeCtrl.text.trim().isEmpty
-                      ? '${DateTime.now().millisecondsSinceEpoch}'
-                      : barcodeCtrl.text.trim();
+                  try {
+                    final packCount = int.tryParse(packCountCtrl.text.trim()) ?? 0;
+                    final finalQty = (!isEdit && enableSerial && packCount > 0)
+                        ? packCount.toDouble()
+                        : (double.tryParse(stockCtrl.text.trim()) ?? 0.0);
 
-                  final data = <String, Object?>{
-                    'name': name,
-                    'category_id': selectedCatId,
-                    'barcode': baseBarcode,
-                    'purchase_price': double.tryParse(costCtrl.text.trim()) ?? 0.0,
-                    'sale_price': double.tryParse(saleCtrl.text.trim()) ?? 0.0,
-                    'wholesale_price': double.tryParse(wholesaleCtrl.text.trim()) ?? 0.0,
-                    'special_price': double.tryParse(specialCtrl.text.trim()) ?? 0.0,
-                    'stock_quantity': finalQty,
-                    'min_stock': double.tryParse(minStockCtrl.text.trim()) ?? 2.0,
-                    'is_active': 1,
-                  };
-                  final db = await DatabaseHelper.instance.database;
-                  if (isEdit) {
-                    await db.update('products', data, where: 'id = ?', whereArgs: [existing['id']]);
-                  } else {
-                    final newId = await DatabaseHelper.instance.insertProduct(data);
-                    if (enableSerial && packCount > 0) {
-                      final serials = List<String>.generate(packCount, (i) => '$baseBarcode-${i + 1}');
-                      await DatabaseHelper.instance.insertSerialBarcodes(newId, serials);
-                      await CsvExportService.writeCsvAndShare(
-                        fileNamePrefix: 'serial_barcodes_$name',
-                        headers: const ['التسلسل', 'اسم الصنف', 'الباركود', 'السعر'],
-                        rows: List.generate(
-                          serials.length,
-                          (i) => ['${i + 1}', name, serials[i], saleCtrl.text.trim()],
+                    final baseBarcode = barcodeCtrl.text.trim().isEmpty
+                        ? '${DateTime.now().millisecondsSinceEpoch}'
+                        : barcodeCtrl.text.trim();
+
+                    final data = <String, Object?>{
+                      'name': name,
+                      'category_id': selectedCatId,
+                      'barcode': baseBarcode,
+                      'purchase_price': double.tryParse(costCtrl.text.trim()) ?? 0.0,
+                      'sale_price': double.tryParse(saleCtrl.text.trim()) ?? 0.0,
+                      'wholesale_price': double.tryParse(wholesaleCtrl.text.trim()) ?? 0.0,
+                      'special_price': double.tryParse(specialCtrl.text.trim()) ?? 0.0,
+                      'stock_quantity': finalQty,
+                      'min_stock': double.tryParse(minStockCtrl.text.trim()) ?? 2.0,
+                      'is_active': 1,
+                    };
+
+                    final db = await DatabaseHelper.instance.database;
+                    if (isEdit) {
+                      await db.update('products', data, where: 'id = ?', whereArgs: [existing['id']]);
+                    } else {
+                      final newId = await DatabaseHelper.instance.insertProduct(data);
+                      if (enableSerial && packCount > 0) {
+                        final serials = List<String>.generate(packCount, (i) => '$baseBarcode-${i + 1}');
+                        await DatabaseHelper.instance.insertSerialBarcodes(newId, serials);
+                        final safeName = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+                        try {
+                          await CsvExportService.writeCsvAndShare(
+                            fileNamePrefix: 'serial_barcodes_$safeName',
+                            headers: const ['التسلسل', 'اسم الصنف', 'الباركود', 'السعر'],
+                            rows: List.generate(
+                              serials.length,
+                              (i) => ['${i + 1}', name, serials[i], saleCtrl.text.trim()],
+                            ),
+                            shareSubject: 'باركودات $name التسلسلية',
+                          );
+                        } catch (_) {}
+                      }
+                    }
+
+                    if (ctx.mounted) Navigator.of(ctx).pop();
+                    await _loadInventory();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(isEdit ? 'تم تعديل الصنف بنجاح' : 'تمت إضافة الصنف بنجاح')),
+                      );
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          backgroundColor: const Color(0xFFDC2626),
+                          content: Text('فشل حفظ الصنف: $e'),
                         ),
-                        shareSubject: 'باركودات $name التسلسلية',
                       );
                     }
                   }
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  await _loadInventory();
                 },
                 child: Text(isEdit ? 'حفظ التعديلات' : 'إضافة الصنف'),
               ),
@@ -4685,7 +4711,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (9 من 10): العملاء والموردين والصندوق (محدّث للمحافظ)
 // =============================================================================
