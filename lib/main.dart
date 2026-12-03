@@ -2,11 +2,11 @@
 // ملف lib/main.dart — الجزء (1 من 10)
 // =============================================================================
 
-import 'auto_updater.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'auto_updater.dart';
 import 'nebras_bot.dart';
 
 import 'package:cryptography/cryptography.dart';
@@ -233,6 +233,7 @@ class CsvExportService {
     return '"$cleaned"';
   }
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (2 من 10): قاعدة البيانات SQLite
 // =============================================================================
@@ -910,6 +911,7 @@ class DatabaseHelper {
     };
   }
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (3 من 10): قارئ الباركود بالكاميرا
 // =============================================================================
@@ -1262,6 +1264,7 @@ class _NsScannerViewfinderPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (4 من 10): خدمة الطباعة الحرارية والفواتير والسندات
 // =============================================================================
@@ -1407,7 +1410,9 @@ class ThermalPrintService {
     </head>
     <body>
       <div class="center">
-        <div class="store">$storeName</div>${storeAddress.isNotEmpty ? '<div class="sub">$storeAddress</div>' : ''}${storePhone.isNotEmpty ? '<div class="sub">هاتف: $storePhone</div>' : ''}
+        <div class="store">$storeName</div>
+        ${storeAddress.isNotEmpty ? '<div class="sub">$storeAddress</div>' : ''}
+        ${storePhone.isNotEmpty ? '<div class="sub">هاتف: $storePhone</div>' : ''}
       </div>
 
       <div class="badge">$invTitle</div>
@@ -1433,12 +1438,14 @@ class ThermalPrintService {
       </table>
 
       <div class="totals">
-        <div>المجموع الفرعي: <strong>${subtotal.toStringAsFixed(2)}$currency</strong></div>
-        ${discount > 0 ? '<div>الخصم: <strong>${discount.toStringAsFixed(2)} $currency</strong></div>' : ''}${tax > 0 ? '<div>الضريبة: <strong>${tax.toStringAsFixed(2)}$currency</strong></div>' : ''}
-        <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)}$currency</div>
-        <div>المدفوع: <strong>${paid.toStringAsFixed(2)}$currency</strong></div>
-        <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)}$currency</strong></div>
-        ${paymentMethod == 'wallet' ? '<div>الدفع الإلكتروني: <strong>$walletName</strong> (مرجع: $walletRef)</div>' : ''}${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
+        <div>المجموع الفرعي: <strong>${subtotal.toStringAsFixed(2)} $currency</strong></div>
+        ${discount > 0 ? '<div>الخصم: <strong>${discount.toStringAsFixed(2)} $currency</strong></div>' : ''}
+        ${tax > 0 ? '<div>الضريبة: <strong>${tax.toStringAsFixed(2)} $currency</strong></div>' : ''}
+        <div class="grand">الإجمالي النهائي: ${total.toStringAsFixed(2)} $currency</div>
+        <div>المدفوع: <strong>${paid.toStringAsFixed(2)} $currency</strong></div>
+        <div>المتبقي (الآجل): <strong>${remaining.toStringAsFixed(2)} $currency</strong></div>
+        ${paymentMethod == 'wallet' ? '<div>الدفع الإلكتروني: <strong>$walletName</strong> (مرجع: $walletRef)</div>' : ''}
+        ${notes.isNotEmpty ? '<div>ملاحظات: $notes</div>' : ''}
       </div>
 
       <div class="footer">
@@ -1518,7 +1525,8 @@ class ThermalPrintService {
       <div class="title">${_escapeHtml(title)}</div>
       <div>التاريخ: $formattedDate</div>
       <div>${_escapeHtml(partyLabel)}: <strong>${_escapeHtml(partyName)}</strong></div>
-      <div class="amount-box">المبلغ: ${amount.toStringAsFixed(2)} $currency</div>${remainingBalance != null ? '<div>الرصيد المتبقي: <strong>${remainingBalance.toStringAsFixed(2)}$currency</strong></div>' : ''}
+      <div class="amount-box">المبلغ: ${amount.toStringAsFixed(2)} $currency</div>
+      ${remainingBalance != null ? '<div>الرصيد المتبقي: <strong>${remainingBalance.toStringAsFixed(2)} $currency</strong></div>' : ''}
       ${notes.trim().isNotEmpty ? '<div>البيان: ${_escapeHtml(notes.trim())}</div>' : ''}
       <div class="center" style="margin-top:12px;border-top:1px dashed #000;padding-top:6px;font-size:11px;">
         Nebras SofT Pos
@@ -1609,6 +1617,15 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     }
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => screen),
+    );
+    await _loadDashboardData();
+  }
+
+  Future<void> _openAddProductShortcut() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const InventoryScreen(openAddDialogOnStart: true),
+      ),
     );
     await _loadDashboardData();
   }
@@ -1901,6 +1918,13 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 onTap: () => _openScreen(const InventoryScreen(), desktopTabIndex: 3),
               ),
               _buildModuleTile(
+                title: 'إضافة منتج جديد',
+                subtitle: 'إدخال صنف وباركود سريع',
+                icon: Icons.add_box_rounded,
+                color: const Color(0xFF0284C7),
+                onTap: _openAddProductShortcut,
+              ),
+              _buildModuleTile(
                 title: 'العملاء والموردين',
                 subtitle: 'الحسابات والديون والسندات',
                 icon: Icons.people_alt_rounded,
@@ -1945,6 +1969,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
       (label: 'الصندوق والمصاريف', icon: Icons.account_balance_wallet_rounded),
       (label: 'التقارير والأرباح', icon: Icons.bar_chart_rounded),
       (label: 'النسخ الاحتياطي والإعدادات', icon: Icons.settings_rounded),
+      (label: 'إضافة منتج جديد', icon: Icons.add_box_rounded),
     ];
 
     return Container(
@@ -2000,6 +2025,10 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: () {
+                        if (idx == 8) {
+                          _openAddProductShortcut();
+                          return;
+                        }
                         setState(() => _desktopSelectedIndex = idx);
                         if (idx == 0) _loadDashboardData();
                       },
@@ -2101,6 +2130,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
   }
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (محدّثة بالباركود التسلسلي والمحافظ وQR)
 // =============================================================================
@@ -3530,6 +3560,7 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (7 من 10): شاشة المشتريات والتوريد (PurchasesScreen)
 // =============================================================================
@@ -4156,13 +4187,17 @@ class _PurchasesScreenState extends State<PurchasesScreen> {
     );
   }
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (8 من 10): شاشة إدارة المخزون والأصناف (InventoryScreen)
 // =============================================================================
 
 class InventoryScreen extends StatefulWidget {
-  const InventoryScreen({super.key});
+  final bool openAddDialogOnStart;
+
+  const InventoryScreen({
+    super.key,
+    this.openAddDialogOnStart = false,
+  });
 
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
@@ -4179,7 +4214,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   void initState() {
     super.initState();
-    _loadInventory();
+    _loadInventory().then((_) {
+      if (widget.openAddDialogOnStart && mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openProductForm();
+        });
+      }
+    });
   }
 
   Future<void> _loadInventory() async {
@@ -4644,6 +4685,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (9 من 10): العملاء والموردين والصندوق (محدّث للمحافظ)
 // =============================================================================
@@ -5129,6 +5171,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
     );
   }
 }
+
 // =============================================================================
 // ملف lib/main.dart — الجزء (10 من 10): التقارير، المحافظ QR، الإعدادات، وبوابة التفعيل
 // =============================================================================
