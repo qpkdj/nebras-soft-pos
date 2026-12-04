@@ -98,7 +98,15 @@ jobs:
         run: flutter pub get
 
       - name: Generate Android App Icon
-        run: dart run flutter_launcher_icons
+        run: |
+          if [ -f "assets/logo.png" ]; then
+            sed -i 's|assets/logo.jpg|assets/logo.png|g' pubspec.yaml
+            dart run flutter_launcher_icons
+          elif [ -f "assets/logo.jpg" ]; then
+            dart run flutter_launcher_icons
+          else
+            echo "تحذير: لم يتم العثور على ملف الأيقونة في assets/، سيتم الاستمرار بالأيقونة الافتراضية مؤقتاً."
+          fi
 
       - name: Build Android Release APK
         run: |
