@@ -7,8 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'auto_updater.dart';
-import 'role_manager.dart';
 import 'nebras_bot.dart';
+import 'role_manager.dart';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
@@ -224,7 +224,9 @@ class CsvExportService {
 
     await file.writeAsString(buffer.toString(), encoding: utf8);
     if (Platform.isAndroid || Platform.isIOS) {
-      await Share.shareXFiles([XFile(file.path)], text: shareSubject);
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(file.path)], text: shareSubject),
+      );
     }
     return file;
   }
@@ -234,7 +236,6 @@ class CsvExportService {
     return '"$cleaned"';
   }
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (2 من 10): قاعدة البيانات SQLite
 // =============================================================================
@@ -912,7 +913,6 @@ class DatabaseHelper {
     };
   }
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (3 من 10): قارئ الباركود بالكاميرا
 // =============================================================================
@@ -1265,7 +1265,6 @@ class _NsScannerViewfinderPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (4 من 10): خدمة الطباعة الحرارية والفواتير والسندات
 // =============================================================================
@@ -3579,7 +3578,6 @@ class _SalesScreenState extends State<SalesScreen> {
     );
   }
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (7 من 10): شاشة المشتريات والتوريد (PurchasesScreen)
 // =============================================================================
@@ -5237,7 +5235,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (9 من 10): العملاء والموردين والصندوق (محدّث للمحافظ)
+// ملف lib/main.dart — الجزء (9 من 10): العملاء والموردين والصندوق
 // =============================================================================
 
 class ContactsScreen extends StatefulWidget {
@@ -5721,7 +5719,6 @@ class _CashboxScreenState extends State<CashboxScreen> {
     );
   }
 }
-
 // =============================================================================
 // ملف lib/main.dart — الجزء (10 من 10): التقارير، المحافظ QR، الإعدادات، وبوابة التفعيل
 // =============================================================================
@@ -5879,10 +5876,10 @@ class WalletConfigHelper {
   }
 
   static Future<String?> pickAndSaveQrImage(String walletName) async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.image);
-    if (res == null || res.files.single.path == null) return null;
+    final picked = await FilePicker.pickFile(type: FileType.image);
+    if (picked == null || picked.path == null) return null;
 
-    final src = File(res.files.single.path!);
+    final src = File(picked.path!);
     final supportDir = await getApplicationSupportDirectory();
     final qrDir = Directory(p.join(supportDir.path, 'wallet_qrs'));
     if (!await qrDir.exists()) {
@@ -6099,7 +6096,12 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
       await src.copy(outFile.path);
 
       if (Platform.isAndroid || Platform.isIOS) {
-        await Share.shareXFiles([XFile(outFile.path)], text: 'نسخة احتياطية - Nebras SofT Pos');
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(outFile.path)],
+            text: 'نسخة احتياطية - Nebras SofT Pos',
+          ),
+        );
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -6113,9 +6115,9 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
 
   Future<void> _restoreDatabase() async {
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.any);
-      if (result == null || result.files.single.path == null) return;
-      final pickedFile = File(result.files.single.path!);
+      final picked = await FilePicker.pickFile(type: FileType.any);
+      if (picked == null || picked.path == null) return;
+      final pickedFile = File(picked.path!);
 
       await DatabaseHelper.instance.closeAndResetForRestore();
       final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
