@@ -1623,15 +1623,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     await _loadDashboardData();
   }
 
-  Future<void> _openAddProductShortcut() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const InventoryScreen(openAddDialogOnStart: true),
-      ),
-    );
-    await _loadDashboardData();
-  }
-
   Widget _buildStatCard({
     required String title,
     required String value,
@@ -1927,13 +1918,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                 onTap: () => _openScreen(const InventoryScreen(), desktopTabIndex: 3),
               ),
               _buildModuleTile(
-                title: 'إضافة منتج جديد',
-                subtitle: 'إدخال صنف وباركود سريع',
-                icon: Icons.add_box_rounded,
-                color: const Color(0xFF0284C7),
-                onTap: _openAddProductShortcut,
-              ),
-              _buildModuleTile(
                 title: 'العملاء والموردين',
                 subtitle: 'الحسابات والديون والسندات',
                 icon: Icons.people_alt_rounded,
@@ -1978,7 +1962,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
       (label: 'الصندوق والمصاريف', icon: Icons.account_balance_wallet_rounded),
       (label: 'التقارير والأرباح', icon: Icons.bar_chart_rounded),
       (label: 'النسخ الاحتياطي والإعدادات', icon: Icons.settings_rounded),
-      (label: 'إضافة منتج جديد', icon: Icons.add_box_rounded),
     ];
 
     return Container(
@@ -2034,10 +2017,6 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     child: InkWell(
                       borderRadius: BorderRadius.circular(10),
                       onTap: () {
-                        if (idx == 8) {
-                          _openAddProductShortcut();
-                          return;
-                        }
                         setState(() => _desktopSelectedIndex = idx);
                         if (idx == 0) _loadDashboardData();
                       },
@@ -4401,7 +4380,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
           title: const Text('تأكيد حذف التصنيف', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5)),
           content: Text(
             productCount > 0
-                ? 'هل تريد حذف تصنيف "$categoryName"؟\nسيتم نقل جميع الأصناف الموجودة بداخله ($productCount صنف) تلقائياً إلى تصنيف "$fallbackName" دون فقدان أي منتج.'
+                ? 'هل تريد حذف تصنيف "$categoryName"؟\nسيتم نقل جميع المنتجات الموجودة بداخله ($productCount منتج) تلقائياً إلى تصنيف "$fallbackName" دون فقدان أي منتج.'
                 : 'هل أنت متأكد من حذف تصنيف "$categoryName"؟',
             style: const TextStyle(fontSize: 13.5, height: 1.5),
           ),
@@ -4461,7 +4440,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.white,
             title: Text(
-              isEdit ? 'تعديل بيانات الصنف' : 'إضافة منتج جديد للمخزون',
+              isEdit ? 'تعديل بيانات المنتج' : 'إضافة منتج جديد للمخزون',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
             ),
             content: SizedBox(
@@ -4473,7 +4452,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     TextField(
                       controller: nameCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'اسم الصنف *',
+                        labelText: 'اسم المنتج *',
                         isDense: true,
                         border: OutlineInputBorder(),
                       ),
@@ -4498,7 +4477,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             onPressed: () async {
                               final code = await Navigator.of(ctx).push<String>(
                                 MaterialPageRoute(
-                                  builder: (_) => const BarcodeScannerScreen(title: 'مسح باركود الصنف'),
+                                  builder: (_) => const BarcodeScannerScreen(title: 'مسح باركود المنتج'),
                                 ),
                               );
                               if (code != null && code.trim().isNotEmpty) {
@@ -4658,7 +4637,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   final name = nameCtrl.text.trim();
                   if (name.isEmpty) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('يرجى إدخال اسم الصنف أولاً')),
+                      const SnackBar(content: Text('يرجى إدخال اسم المنتج أولاً')),
                     );
                     return;
                   }
@@ -4698,7 +4677,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         try {
                           await CsvExportService.writeCsvAndShare(
                             fileNamePrefix: 'serial_barcodes_$safeName',
-                            headers: const ['التسلسل', 'اسم الصنف', 'الباركود', 'السعر'],
+                            headers: const ['التسلسل', 'اسم المنتج', 'الباركود', 'السعر'],
                             rows: List.generate(
                               serials.length,
                               (i) => ['${i + 1}', name, serials[i], saleCtrl.text.trim()],
@@ -4713,7 +4692,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     await _loadInventory();
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(isEdit ? 'تم تعديل الصنف بنجاح' : 'تمت إضافة الصنف بنجاح')),
+                        SnackBar(content: Text(isEdit ? 'تم تعديل المنتج بنجاح' : 'تمت إضافة المنتج بنجاح')),
                       );
                     }
                   } catch (e) {
@@ -4721,13 +4700,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
                           backgroundColor: const Color(0xFFDC2626),
-                          content: Text('فشل حفظ الصنف: $e'),
+                          content: Text('فشل حفظ المنتج: $e'),
                         ),
                       );
                     }
                   }
                 },
-                child: Text(isEdit ? 'حفظ التعديلات' : 'إضافة الصنف'),
+                child: Text(isEdit ? 'حفظ التعديلات' : 'إضافة المنتج'),
               ),
             ],
           ),
@@ -4862,7 +4841,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     }).toList();
     final file = await CsvExportService.writeCsvAndShare(
       fileNamePrefix: 'inventory_report',
-      headers: const ['اسم الصنف', 'الباركود', 'سعر الشراء', 'سعر البيع', 'الكمية'],
+      headers: const ['اسم المنتج', 'الباركود', 'سعر الشراء', 'سعر البيع', 'الكمية'],
       rows: rows,
       shareSubject: 'جرد المخزون - Nebras SofT Pos',
     );
@@ -5028,7 +5007,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             ],
                           ),
                           subtitle: Text(
-                            'عدد الأصناف: $count',
+                            'عدد المنتجات: $count',
                             style: const TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
                           ),
                           childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -5134,7 +5113,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
         ),
         Expanded(
           child: items.isEmpty
-              ? const Center(child: Text('لا توجد أصناف مطابقة للعرض في هذا التصنيف'))
+              ? const Center(child: Text('لا توجد منتجات مطابقة للعرض في هذا التصنيف'))
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(10, 4, 10, 80),
                   itemCount: items.length,
