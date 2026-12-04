@@ -28,18 +28,24 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Configure Windows platform & Icon
+      - name: Configure Windows platform
         shell: pwsh
         run: |
           flutter config --enable-windows-desktop
           Remove-Item -Recurse -Force windows -ErrorAction SilentlyContinue
           flutter create --platforms=windows .
-          if (Test-Path "assets/app_icon_3.ico") {
-            Copy-Item "assets/app_icon_3.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
-          }
 
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Apply Windows Icon
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "assets/app_icon_3.ico")) {
+            throw "لم يتم العثور على assets/app_icon_3.ico"
+          }
+          New-Item -ItemType Directory -Force -Path "windows/runner/resources" | Out-Null
+          Copy-Item "assets/app_icon_3.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
 
       - name: Build Windows Release
         run: flutter build windows --release
