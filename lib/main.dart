@@ -1571,6 +1571,11 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     nebrasBotVisible.value = true;
     _loadDashboardData();
     RoleManager.loadRoleState();
+    unawaited(
+      SupabaseSyncService.syncNow().then((ok) {
+        if (ok && mounted) _loadDashboardData();
+      }),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       NebrasAutoUpdater.checkForUpdates(context, silent: true);
     });
@@ -1836,9 +1841,33 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
               IconButton(
                 tooltip: 'تفعيل وضع الكاشير (قفل النظام للعامل)',
                 onPressed: () async {
+                  final allowed = await RolePasswordService.promptRoleLogin(
+                    context,
+                    role: 'cashier',
+                    roleTitle: 'الكاشير',
+                  );
+                  if (!allowed || !mounted) return;
                   await RoleManager.enableCashierMode();
                 },
                 icon: const Icon(Icons.lock_person_rounded, color: Color(0xFFFDE047)),
+              ),
+              IconButton(
+                tooltip: 'مزامنة المبيعات والمخزون مع السحابة',
+                onPressed: () async {
+                  final ok = await SupabaseSyncService.syncNow();
+                  await _loadDashboardData();
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        ok
+                            ? 'تمت مزامنة المبيعات والمخزون بنجاح'
+                            : 'تعذر الاتصال بالسيرفر، النظام يعمل محلياً',
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.cloud_sync_rounded, color: Colors.white),
               ),
               IconButton(
                 tooltip: 'تحديث البيانات',
