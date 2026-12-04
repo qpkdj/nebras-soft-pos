@@ -5759,181 +5759,6 @@ class _CashboxScreenState extends State<CashboxScreen> {
     );
   }
 }
-// =============================================================================
-// ملف lib/main.dart — الجزء (10 من 10): التقارير، المحافظ QR، الإعدادات، وبوابة التفعيل
-// =============================================================================
-
-class ReportsScreen extends StatefulWidget {
-  const ReportsScreen({super.key});
-
-  @override
-  State<ReportsScreen> createState() => _ReportsScreenState();
-}
-
-class _ReportsScreenState extends State<ReportsScreen> {
-  NumMap _summary = {};
-  String _currencySymbol = 'ريال';
-  bool _onlyToday = true;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadReports();
-  }
-
-  Future<void> _loadReports() async {
-    setState(() => _loading = true);
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final today = DateTime.now().toIso8601String().split('T').first;
-    final summary = await DatabaseHelper.instance.getFinancialSummary(
-      datePrefix: _onlyToday ? today : null,
-    );
-    if (!mounted) return;
-    setState(() {
-      _currencySymbol = (settings['currency_symbol'] ?? 'ريال').trim();
-      _summary = summary;
-      _loading = false;
-    });
-  }
-
-  Widget _reportCard(String title, double value, Color color, IconData icon) {
-    return Card(
-      color: Colors.white,
-      child: ListTile(
-        leading: CircleAvatar(
-          backgroundColor: color.withAlpha(28),
-          child: Icon(icon, color: color),
-        ),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        trailing: Text(
-          '${value.toStringAsFixed(2)} $_currencySymbol',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF3F4F6),
-        appBar: AppBar(
-          title: const Text('التقارير والأرباح', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5)),
-          actions: [
-            IconButton(
-              icon: const Icon(Icons.refresh),
-              onPressed: _loadReports,
-            ),
-          ],
-        ),
-        body: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(12),
-                children: [
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: true, label: Text('تقرير اليوم')),
-                      ButtonSegment(value: false, label: Text('التقرير الشامل (الكل)')),
-                    ],
-                    selected: {_onlyToday},
-                    onSelectionChanged: (s) {
-                      setState(() => _onlyToday = s.first);
-                      _loadReports();
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  _reportCard('إجمالي المبيعات', _summary['salesTotal'] ?? 0.0, const Color(0xFF16A34A), Icons.trending_up),
-                  _reportCard('إجمالي المشتريات', _summary['purchasesTotal'] ?? 0.0, const Color(0xFF2563EB), Icons.shopping_cart),
-                  _reportCard('مجمل الربح', _summary['grossProfit'] ?? 0.0, const Color(0xFF0D9488), Icons.attach_money),
-                  _reportCard('إجمالي المصروفات', _summary['expensesTotal'] ?? 0.0, const Color(0xFFDC2626), Icons.money_off),
-                  _reportCard('صافي الربح', _summary['netProfit'] ?? 0.0, const Color(0xFF1545B5), Icons.account_balance),
-                  const Divider(height: 24),
-                  _reportCard('رصيد الصندوق النقدي', _summary['cashBalance'] ?? 0.0, const Color(0xFF0F766E), Icons.account_balance_wallet),
-                  _reportCard('رصيد المحافظ الإلكترونية', _summary['walletBalance'] ?? 0.0, const Color(0xFF0284C7), Icons.account_balance_wallet_outlined),
-                  _reportCard('ديون العملاء لنا', _summary['customersDebt'] ?? 0.0, const Color(0xFF7C3AED), Icons.people),
-                  _reportCard('مستحقات الموردين لهم', _summary['suppliersDebt'] ?? 0.0, const Color(0xFFD97706), Icons.storefront),
-                  _reportCard('قيمة المخزون (بالتكلفة)', _summary['inventoryCostValue'] ?? 0.0, const Color(0xFF4B5563), Icons.inventory_2),
-                ],
-              ),
-      ),
-    );
-  }
-}
-
-class WalletConfigHelper {
-  static const List<String> supportedWallets = [
-    'جيب (Jaib)',
-    'ون كاش (OneCash)',
-    'جوالي (Jawali)',
-    'فلوسك (Floosak)',
-    'كاش (Cash)',
-    'إم فلوس (M-Floos)',
-    'الكريمي (Kuraimi)',
-    'محفظة أخرى',
-  ];
-
-  static Future<WalletConfigs> loadAll() async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final raw = (settings['wallets_config_json'] ?? '').trim();
-    if (raw.isEmpty) return WalletConfigs();
-    try {
-      final decoded = jsonDecode(raw);
-      final result = WalletConfigs();
-      if (decoded is Map) {
-        decoded.forEach((k, v) {
-          if (v is Map) {
-            result[k.toString()] = <String, String>{
-              'account': (v['account'] ?? '').toString(),
-              'qr_path': (v['qr_path'] ?? '').toString(),
-            };
-          }
-        });
-      }
-      return result;
-    } catch (_) {
-      return WalletConfigs();
-    }
-  }
-
-  static Future<void> saveWallet({
-    required String walletName,
-    required String accountNumber,
-    required String qrPath,
-  }) async {
-    final all = await loadAll();
-    all[walletName] = <String, String>{
-      'account': accountNumber.trim(),
-      'qr_path': qrPath.trim(),
-    };
-    await DatabaseHelper.instance.saveSetting(
-      'wallets_config_json',
-      jsonEncode(all),
-    );
-  }
-
-  static Future<String?> pickAndSaveQrImage(String walletName) async {
-    final picked = await FilePicker.pickFile(type: FileType.image);
-    if (picked == null || picked.path == null) return null;
-
-    final src = File(picked.path!);
-    final supportDir = await getApplicationSupportDirectory();
-    final qrDir = Directory(p.join(supportDir.path, 'wallet_qrs'));
-    if (!await qrDir.exists()) {
-      await qrDir.create(recursive: true);
-    }
-
-    final ext = p.extension(src.path).isEmpty ? '.png' : p.extension(src.path);
-    final safeName = walletName.hashCode.abs().toString();
-    final dest = File(p.join(qrDir.path, 'qr_$safeName$ext'));
-    await src.copy(dest.path);
-    return dest.path;
-  }
-}
-
 class BackupAndSettingsScreen extends StatefulWidget {
   const BackupAndSettingsScreen({super.key});
 
@@ -5948,6 +5773,7 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
   final TextEditingController _currencyCtrl = TextEditingController();
   final TextEditingController _exchangeRateCtrl = TextEditingController();
   final TextEditingController _footerCtrl = TextEditingController();
+  final TextEditingController _syncStoreKeyCtrl = TextEditingController();
   String _paperWidth = '80';
   bool _loading = true;
 
@@ -5965,6 +5791,7 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
     _currencyCtrl.dispose();
     _exchangeRateCtrl.dispose();
     _footerCtrl.dispose();
+    _syncStoreKeyCtrl.dispose();
     super.dispose();
   }
 
@@ -5978,6 +5805,7 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
       _currencyCtrl.text = s['currency_symbol'] ?? 'ريال';
       _exchangeRateCtrl.text = s['exchange_rate'] ?? '1';
       _footerCtrl.text = s['receipt_footer'] ?? 'شكراً لتعاملكم معنا';
+      _syncStoreKeyCtrl.text = s['sync_store_key'] ?? '';
       _paperWidth = (s['paper_width'] ?? '80') == '58' ? '58' : '80';
       _loading = false;
     });
@@ -5990,10 +5818,29 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
     await DatabaseHelper.instance.saveSetting('currency_symbol', _currencyCtrl.text.trim());
     await DatabaseHelper.instance.saveSetting('exchange_rate', _exchangeRateCtrl.text.trim());
     await DatabaseHelper.instance.saveSetting('receipt_footer', _footerCtrl.text.trim());
+    await DatabaseHelper.instance.saveSetting('sync_store_key', _syncStoreKeyCtrl.text.trim());
     await DatabaseHelper.instance.saveSetting('paper_width', _paperWidth);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('تم حفظ الإعدادات بنجاح')),
+    );
+  }
+
+  Future<void> _saveSyncKeyAndSyncNow() async {
+    await DatabaseHelper.instance.saveSetting(
+      'sync_store_key',
+      _syncStoreKeyCtrl.text.trim(),
+    );
+    final ok = await SupabaseSyncService.syncNow();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'تم حفظ مفتاح الربط ومزامنة النظام بالكامل بنجاح'
+              : 'تم حفظ المفتاح، لكن تعذر الاتصال بالسيرفر حالياً',
+        ),
+      ),
     );
   }
 
@@ -6258,6 +6105,55 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
                   const SizedBox(height: 12),
                   Card(
                     color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'المزامنة السحابية (ربط الكمبيوتر بالجوال)',
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'اكتب نفس رمز المتجر على الكمبيوتر والجوال لربط المبيعات والمخزون والحسابات معاً عبر السحابة.',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _syncStoreKeyCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'مفتاح ربط المتجر (مثال: nebras-shop-01)',
+                              prefixIcon: Icon(Icons.cloud_done_outlined),
+                              isDense: true,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          ValueListenableBuilder<bool>(
+                            valueListenable: SupabaseSyncService.isSyncing,
+                            builder: (_, syncing, __) {
+                              return FilledButton.icon(
+                                style: FilledButton.styleFrom(backgroundColor: const Color(0xFF0284C7)),
+                                onPressed: syncing ? null : _saveSyncKeyAndSyncNow,
+                                icon: syncing
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Icon(Icons.cloud_sync_rounded),
+                                label: Text(syncing ? 'جاري المزامنة...' : 'حفظ المفتاح ومزامنة الآن'),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: Colors.white,
                     child: ListTile(
                       leading: const CircleAvatar(
                         backgroundColor: Color(0xFFE0F2FE),
@@ -6342,926 +6238,6 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
                   ),
                 ],
               ),
-      ),
-    );
-  }
-}
-
-class NebrasAppLogoWidget extends StatelessWidget {
-  final double size;
-  const NebrasAppLogoWidget({super.key, this.size = 72});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF1545B5), Color(0xFF0D9488)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(size * 0.24),
-        boxShadow: const [
-          BoxShadow(color: Color(0x33000000), blurRadius: 8, offset: Offset(0, 3)),
-        ],
-      ),
-      child: Center(
-        child: Text(
-          'NS',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: size * 0.42,
-            fontWeight: FontWeight.w900,
-            letterSpacing: 1,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class AppStartupGateScreen extends StatefulWidget {
-  const AppStartupGateScreen({super.key});
-
-  @override
-  State<AppStartupGateScreen> createState() => _AppStartupGateScreenState();
-}
-
-class _AppStartupGateScreenState extends State<AppStartupGateScreen> {
-  String? _errorMsg;
-
-  @override
-  void initState() {
-    super.initState();
-    nebrasBotVisible.value = false;
-    _bootApp();
-  }
-
-  bool _isLicenseExpiredLocally(String? expiry) {
-    final clean = (expiry ?? '').trim();
-    if (clean.isEmpty || clean == '00000000' || clean.length != 8) {
-      return false;
-    }
-    final now = DateTime.now();
-    final today =
-        '${now.year.toString().padLeft(4, '0')}'
-        '${now.month.toString().padLeft(2, '0')}'
-        '${now.day.toString().padLeft(2, '0')}';
-    return today.compareTo(clean) > 0;
-  }
-
-  Future<bool> _isClockTampered(StrMap settings) async {
-    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final lastSeenMs = int.tryParse((settings['last_seen_timestamp'] ?? '').trim()) ?? 0;
-    const toleranceMs = 60 * 60 * 1000;
-
-    if (lastSeenMs > 0 && nowMs < (lastSeenMs - toleranceMs)) {
-      return true;
-    }
-    if (nowMs > lastSeenMs) {
-      await DatabaseHelper.instance.saveSetting('last_seen_timestamp', nowMs.toString());
-    }
-    return false;
-  }
-
-  Future<void> _bootApp() async {
-    try {
-      await DatabaseHelper.instance.database;
-      var settings = await DatabaseHelper.instance.getSettingsMap();
-      bool isActivated = (settings['is_activated'] ?? '0').trim() == '1';
-
-      if (isActivated) {
-        final savedSerial = (settings['activation_serial'] ?? '').trim();
-        final deviceId = (settings['device_hardware_id'] ?? '').trim();
-
-        if (savedSerial.isNotEmpty && !savedSerial.startsWith('NSACT-') && deviceId.isNotEmpty) {
-          final check = await OnlineActivationService.checkLicenseOnline(
-            licenseKey: savedSerial,
-            deviceId: deviceId,
-          );
-          if (!check.networkError && !check.isValid) {
-            await DatabaseHelper.instance.saveSetting('is_activated', '0');
-            isActivated = false;
-          } else {
-            settings = await DatabaseHelper.instance.getSettingsMap();
-          }
-        }
-
-        if (isActivated) {
-          final savedExpiry = (settings['license_expiry'] ?? '').trim();
-          final isTemporaryLicense = savedExpiry.isNotEmpty && savedExpiry != '00000000';
-          if (isTemporaryLicense) {
-            final clockTampered = await _isClockTampered(settings);
-            final expiredLocally = _isLicenseExpiredLocally(savedExpiry);
-            if (clockTampered || expiredLocally) {
-              await DatabaseHelper.instance.saveSetting('is_activated', '0');
-              isActivated = false;
-            }
-          }
-        }
-      }
-
-      await Future.delayed(const Duration(milliseconds: 400));
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) =>
-              isActivated ? const HomeDashboardScreen() : const LoginScreen(),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _errorMsg = e.toString());
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const NebrasAppLogoWidget(size: 86),
-                const SizedBox(height: 18),
-                const Text(
-                  'Nebras SofT Pos',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'النظام المحاسبي ونقاط البيع • نبراس SofT',
-                  style: TextStyle(color: Color(0xFF94A3B8), fontSize: 13.5),
-                ),
-                const SizedBox(height: 24),
-                if (_errorMsg == null)
-                  const CircularProgressIndicator(color: Color(0xFF38BDF8))
-                else ...[
-                  Text(
-                    'حدث خطأ أثناء تهيئة قاعدة البيانات:\n$_errorMsg',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Color(0xFFF87171), fontSize: 13),
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: () {
-                      setState(() => _errorMsg = null);
-                      _bootApp();
-                    },
-                    child: const Text('إعادة المحاولة'),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CountryDialItem {
-  final String flag;
-  final String name;
-  final String dialCode;
-
-  const _CountryDialItem({
-    required this.flag,
-    required this.name,
-    required this.dialCode,
-  });
-}
-
-class _ScrollingTickerBar extends StatefulWidget {
-  final String text;
-  const _ScrollingTickerBar({required this.text});
-
-  @override
-  State<_ScrollingTickerBar> createState() => _ScrollingTickerBarState();
-}
-
-class _ScrollingTickerBarState extends State<_ScrollingTickerBar> {
-  final ScrollController _scrollCtrl = ScrollController();
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _timer = Timer.periodic(const Duration(milliseconds: 35), (_) {
-        if (!_scrollCtrl.hasClients) return;
-        final maxScroll = _scrollCtrl.position.maxScrollExtent;
-        if (maxScroll <= 0) return;
-        final next = _scrollCtrl.offset + 1.4;
-        if (next >= maxScroll) {
-          _scrollCtrl.jumpTo(0);
-        } else {
-          _scrollCtrl.jumpTo(next);
-        }
-      });
-    });
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    _scrollCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 36,
-      width: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFF1545B5), Color(0xFF0D7C66)],
-        ),
-      ),
-      child: ListView(
-        controller: _scrollCtrl,
-        scrollDirection: Axis.horizontal,
-        physics: const NeverScrollableScrollPhysics(),
-        children: [
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Text(
-                '${widget.text}     ✦     ${widget.text}     ✦     ${widget.text}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w600,
-                  fontSize: 13,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class OnlineActivationService {
-  static const String _supabaseUrl = 'https://udognrypdragwmydhmzn.supabase.co';
-  static const String _supabasePublishableKey =
-      'sb_publishable_PEdJTNOK3EwUvFarWqlzBg_JG42WIbC';
-
-  static Future<({bool ok, String message, String? expiresAt})> activateOnline({
-    required String licenseKey,
-    required String deviceId,
-    required String ownerName,
-    required String ownerPhone,
-  }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-    try {
-      final uri = Uri.parse('$_supabaseUrl/rest/v1/rpc/activate_license');
-      final request = await client.postUrl(uri);
-      request.headers.set(
-        HttpHeaders.contentTypeHeader,
-        'application/json; charset=utf-8',
-      );
-      request.headers.set('apikey', _supabasePublishableKey);
-
-      request.add(utf8.encode(jsonEncode({
-        'p_license_key': licenseKey.trim(),
-        'p_device_id': deviceId.trim(),
-        'p_owner_name': ownerName.trim(),
-        'p_owner_phone': ownerPhone.trim(),
-        'p_platform': Platform.isWindows ? 'windows' : 'android',
-      })));
-
-      final response = await request.close().timeout(const Duration(seconds: 15));
-      final body = await response.transform(utf8.decoder).join();
-      final data = jsonDecode(body) as Map<String, dynamic>;
-
-      if (response.statusCode == 200 && data['status'] == 'valid') {
-        final expiresAt = (data['expires_at'] ?? '00000000').toString();
-        await DatabaseHelper.instance.saveSetting('is_activated', '1');
-        await DatabaseHelper.instance.saveSetting('activation_serial', licenseKey.trim());
-        await DatabaseHelper.instance.saveSetting('license_expiry', expiresAt);
-        await DatabaseHelper.instance.saveSetting(
-          'last_seen_timestamp',
-          DateTime.now().toUtc().millisecondsSinceEpoch.toString(),
-        );
-        return (ok: true, message: 'تم التفعيل بنجاح عبر السيرفر', expiresAt: expiresAt);
-      }
-
-      return (
-        ok: false,
-        message: (data['message'] ?? 'السريال غير صالح أو مستخدم على جهاز آخر').toString(),
-        expiresAt: null,
-      );
-    } on SocketException {
-      return (ok: false, message: 'لا يوجد اتصال بالإنترنت، تحقق من الشبكة', expiresAt: null);
-    } on TimeoutException {
-      return (ok: false, message: 'انتهت مهلة الاتصال بالسيرفر، حاول مجدداً', expiresAt: null);
-    } catch (e) {
-      return (ok: false, message: 'خطأ في الاتصال بالسيرفر: $e', expiresAt: null);
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  static Future<({bool isValid, bool networkError, String message})> checkLicenseOnline({
-    required String licenseKey,
-    required String deviceId,
-  }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    try {
-      final uri = Uri.parse('$_supabaseUrl/rest/v1/rpc/check_license');
-      final request = await client.postUrl(uri);
-      request.headers.set(
-        HttpHeaders.contentTypeHeader,
-        'application/json; charset=utf-8',
-      );
-      request.headers.set('apikey', _supabasePublishableKey);
-
-      request.add(utf8.encode(jsonEncode({
-        'p_license_key': licenseKey.trim(),
-        'p_device_id': deviceId.trim(),
-      })));
-
-      final response = await request.close().timeout(const Duration(seconds: 10));
-      final body = await response.transform(utf8.decoder).join();
-      final data = jsonDecode(body) as Map<String, dynamic>;
-
-      if (response.statusCode == 200 && data['status'] == 'valid') {
-        final expiresAt = (data['expires_at'] ?? '00000000').toString();
-        await DatabaseHelper.instance.saveSetting('license_expiry', expiresAt);
-        return (isValid: true, networkError: false, message: 'الترخيص ساري المفعول');
-      }
-
-      return (
-        isValid: false,
-        networkError: false,
-        message: (data['message'] ?? 'تم إيقاف الترخيص').toString(),
-      );
-    } catch (_) {
-      return (isValid: true, networkError: true, message: 'وضع عدم الاتصال');
-    } finally {
-      client.close(force: true);
-    }
-  }
-}
-
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
-
-  @override
-  State<LoginScreen> createState() => _LoginScreenState();
-}
-
-class _LoginScreenState extends State<LoginScreen> {
-  static const String _hiddenTelegramUser = 'Nebras_SofT';
-  static const String _hiddenWhatsAppNumber = '967735114406';
-
-  static const String _ed25519PublicKeyBase64 =
-      'X8jSVCQEgtRmLiSW6M/F3vmTN233FDo8aIZB7uqOqYI=';
-
-  static const List<_CountryDialItem> _countries = [
-    _CountryDialItem(flag: '🇾🇪', name: 'اليمن', dialCode: '+967'),
-    _CountryDialItem(flag: '🇸🇦', name: 'السعودية', dialCode: '+966'),
-    _CountryDialItem(flag: '🇦🇪', name: 'الإمارات', dialCode: '+971'),
-    _CountryDialItem(flag: '🇴🇲', name: 'عُمان', dialCode: '+968'),
-    _CountryDialItem(flag: '🇰🇼', name: 'الكويت', dialCode: '+965'),
-    _CountryDialItem(flag: '🇶🇦', name: 'قطر', dialCode: '+974'),
-    _CountryDialItem(flag: '🇧🇭', name: 'البحرين', dialCode: '+973'),
-    _CountryDialItem(flag: '🇪🇬', name: 'مصر', dialCode: '+20'),
-    _CountryDialItem(flag: '🇯🇴', name: 'الأردن', dialCode: '+962'),
-    _CountryDialItem(flag: '🇮🇶', name: 'العراق', dialCode: '+964'),
-  ];
-
-  final TextEditingController _nameCtrl = TextEditingController();
-  final TextEditingController _phoneCtrl = TextEditingController();
-  final TextEditingController _serialCtrl = TextEditingController();
-
-  _CountryDialItem _selectedCountry = _countries.first;
-  String _deviceId = '...';
-  bool _verifying = false;
-  String? _errorText;
-
-  @override
-  void initState() {
-    super.initState();
-    nebrasBotVisible.value = false;
-    _loadOrCreateDeviceId();
-  }
-
-  @override
-  void dispose() {
-    _nameCtrl.dispose();
-    _phoneCtrl.dispose();
-    _serialCtrl.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadOrCreateDeviceId() async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    String id = (settings['device_hardware_id'] ?? '').trim();
-
-    if (id.isEmpty) {
-      final raw =
-          '${Platform.operatingSystem}-${Platform.localHostname}-${DateTime.now().millisecondsSinceEpoch}';
-      final hash = await Sha256().hash(utf8.encode(raw));
-      final hex = hash.bytes
-          .take(6)
-          .map((b) => b.toRadixString(16).padLeft(2, '0').toUpperCase())
-          .join();
-      id = 'NSFP-${hex.substring(0, 4)}-${hex.substring(4, 8)}-${hex.substring(8, 12)}';
-      await DatabaseHelper.instance.saveSetting('device_hardware_id', id);
-    } else if (!id.startsWith('NSFP-')) {
-      id = id.startsWith('NS-') ? id.replaceFirst('NS-', 'NSFP-') : 'NSFP-$id';
-      await DatabaseHelper.instance.saveSetting('device_hardware_id', id);
-    }
-
-    if (!mounted) return;
-    setState(() {
-      _deviceId = id;
-      _nameCtrl.text = (settings['owner_name'] ?? '').trim();
-      _phoneCtrl.text = (settings['owner_phone'] ?? '').trim();
-    });
-  }
-
-  String _buildActivationRequestMessage() {
-    final name = _nameCtrl.text.trim();
-    final phone = '${_selectedCountry.dialCode}${_phoneCtrl.text.trim()}';
-    final platformName = Platform.isWindows ? 'Windows 10/11 (64-bit)' : 'Android';
-    return 'السلام عليكم، أرجو إرسال سريال تفعيل نظام Nebras SofT Pos:\n'
-        '• الاسم: $name\n'
-        '• الجوال: $phone (${_selectedCountry.name})\n'
-        '• النظام: $platformName\n'
-        '• معرّف الجهاز: $_deviceId';
-  }
-
-  Future<bool> _validateBasicFields() async {
-    final name = _nameCtrl.text.trim();
-    final phone = _phoneCtrl.text.trim();
-    if (name.length < 3 || phone.length < 7) {
-      setState(() {
-        _errorText = 'يرجى إدخال الاسم الكامل (3 أحرف على الأقل) ورقم الجوال الصحيح';
-      });
-      return false;
-    }
-    setState(() => _errorText = null);
-    await DatabaseHelper.instance.saveSetting('owner_name', name);
-    await DatabaseHelper.instance.saveSetting('owner_phone', phone);
-    return true;
-  }
-
-  Future<void> _sendViaWhatsApp() async {
-    if (!await _validateBasicFields()) return;
-    final msg = Uri.encodeComponent(_buildActivationRequestMessage());
-    final uri = Uri.parse('https://wa.me/$_hiddenWhatsAppNumber?text=$msg');
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  Future<void> _sendViaTelegram() async {
-    if (!await _validateBasicFields()) return;
-    final msg = Uri.encodeComponent(_buildActivationRequestMessage());
-    final uri = Uri.parse('https://t.me/$_hiddenTelegramUser?text=$msg');
-    await launchUrl(uri, mode: LaunchMode.externalApplication);
-  }
-
-  Uint8List? _tryDecodeBase64(String input) {
-    try {
-      final normalized = base64Url.normalize(input.trim());
-      return Uint8List.fromList(base64Url.decode(normalized));
-    } catch (_) {
-      try {
-        final normalized = base64.normalize(input.trim());
-        return Uint8List.fromList(base64.decode(normalized));
-      } catch (_) {
-        return null;
-      }
-    }
-  }
-
-  Future<bool> _verifyEd25519Serial(String serialInput) async {
-    final cleanSerial = serialInput.trim();
-    if (cleanSerial.isEmpty) return false;
-
-    final pubKeyBytes = base64Decode(_ed25519PublicKeyBase64);
-    final publicKey = SimplePublicKey(pubKeyBytes, type: KeyPairType.ed25519);
-    final algorithm = Ed25519();
-
-    if (cleanSerial.startsWith('NSACT-')) {
-      final firstDash = cleanSerial.indexOf('-');
-      final secondDash = cleanSerial.indexOf('-', firstDash + 1);
-      if (secondDash > firstDash) {
-        final expiryStr = cleanSerial.substring(firstDash + 1, secondDash).trim();
-        final sigPart = cleanSerial.substring(secondDash + 1).trim();
-
-        if (expiryStr != '00000000' && expiryStr.length == 8) {
-          final y = int.tryParse(expiryStr.substring(0, 4));
-          final m = int.tryParse(expiryStr.substring(4, 6));
-          final d = int.tryParse(expiryStr.substring(6, 8));
-          if (y == null || m == null || d == null) return false;
-          final expDate = DateTime(y, m, d, 23, 59, 59);
-          if (DateTime.now().isAfter(expDate)) return false;
-        }
-
-        final sigBytes = _tryDecodeBase64(sigPart);
-        if (sigBytes != null && sigBytes.length == 64) {
-          final sig = Signature(sigBytes, publicKey: publicKey);
-          final dev = _deviceId.trim();
-          final devUpper = dev.toUpperCase();
-
-          final candidates = <String>[
-            '$dev|$expiryStr',
-            '$devUpper|$expiryStr',
-            'NSACT|$dev|$expiryStr',
-            'NSACT|$devUpper|$expiryStr',
-            '$dev-$expiryStr',
-            '$devUpper-$expiryStr',
-            'NSACT-$expiryStr-$dev',
-            'NSACT-$expiryStr-$devUpper',
-            '$dev:$expiryStr',
-            '$expiryStr|$dev',
-            dev,
-            devUpper,
-          ];
-
-          for (final msg in candidates) {
-            if (await algorithm.verify(utf8.encode(msg), signature: sig)) {
-              await DatabaseHelper.instance.saveSetting('license_expiry', expiryStr);
-              return true;
-            }
-          }
-        }
-      }
-    }
-
-    if (cleanSerial.contains('.')) {
-      final parts = cleanSerial.split('.');
-      if (parts.length == 2) {
-        final payloadPart = parts[0].trim();
-        final sigBytes = _tryDecodeBase64(parts[1]);
-        if (sigBytes != null && sigBytes.length == 64) {
-          final sig = Signature(sigBytes, publicKey: publicKey);
-          final payloadBytes = _tryDecodeBase64(payloadPart) ??
-              Uint8List.fromList(utf8.encode(payloadPart));
-
-          final okDecoded = await algorithm.verify(payloadBytes, signature: sig);
-          final okRaw = okDecoded
-              ? true
-              : await algorithm.verify(utf8.encode(payloadPart), signature: sig);
-
-          if (okRaw) {
-            final payloadText = utf8.decode(payloadBytes, allowMalformed: true);
-            if (payloadText.contains(_deviceId) || !payloadText.contains('NSFP-')) {
-              return true;
-            }
-          }
-        }
-      }
-    }
-
-    final directSig = _tryDecodeBase64(cleanSerial);
-    if (directSig != null && directSig.length == 64) {
-      final sig = Signature(directSig, publicKey: publicKey);
-      if (await algorithm.verify(utf8.encode(_deviceId), signature: sig)) {
-        return true;
-      }
-      if (await algorithm.verify(utf8.encode(_deviceId.toUpperCase()), signature: sig)) {
-        return true;
-      }
-    }
-
-    return false;
-  }
-
-  Future<void> _verifyAndActivate() async {
-    final entered = _serialCtrl.text.trim();
-    if (entered.isEmpty) {
-      setState(() => _errorText = 'يرجى إدخال سريال التفعيل المرسل من المطور');
-      return;
-    }
-
-    if (!await _validateBasicFields()) return;
-
-    setState(() {
-      _verifying = true;
-      _errorText = null;
-    });
-
-    try {
-      if (!entered.startsWith('NSACT-')) {
-        final onlineRes = await OnlineActivationService.activateOnline(
-          licenseKey: entered,
-          deviceId: _deviceId,
-          ownerName: _nameCtrl.text.trim(),
-          ownerPhone: '${_selectedCountry.dialCode}${_phoneCtrl.text.trim()}',
-        );
-        if (onlineRes.ok) {
-          await DatabaseHelper.instance.saveSetting('owner_name', _nameCtrl.text.trim());
-          await DatabaseHelper.instance.saveSetting('owner_phone', _phoneCtrl.text.trim());
-          if (!mounted) return;
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const HomeDashboardScreen()),
-          );
-          return;
-        } else {
-          if (!mounted) return;
-          setState(() {
-            _errorText = onlineRes.message;
-            _verifying = false;
-          });
-          return;
-        }
-      }
-
-      final isValid = await _verifyEd25519Serial(entered);
-      if (isValid) {
-        await DatabaseHelper.instance.saveSetting('is_activated', '1');
-        await DatabaseHelper.instance.saveSetting('activation_serial', entered);
-        await DatabaseHelper.instance.saveSetting('owner_name', _nameCtrl.text.trim());
-        await DatabaseHelper.instance.saveSetting('owner_phone', _phoneCtrl.text.trim());
-        await DatabaseHelper.instance.saveSetting(
-          'last_seen_timestamp',
-          DateTime.now().toUtc().millisecondsSinceEpoch.toString(),
-        );
-        if (!mounted) return;
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const HomeDashboardScreen()),
-        );
-      } else {
-        if (!mounted) return;
-        setState(() {
-          _errorText = 'سريال التفعيل غير صحيح لهذا الجهاز، تأكد منه أو تواصل مع المطور';
-          _verifying = false;
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _errorText = 'حدث خطأ أثناء التحقق: $e';
-        _verifying = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFF0F172A),
-        body: Column(
-          children: [
-            const SafeArea(
-              bottom: false,
-              child: _ScrollingTickerBar(
-                text:
-                    'أهلاً بكم في النظام المحاسبي ونقاط البيع Nebras SofT Pos • أدخل بياناتك وأرسل طلب التفعيل للمطور للحصول على سريال التفعيل الخاص بجهازك فوراً',
-              ),
-            ),
-            Expanded(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(20),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 460),
-                    child: Card(
-                      color: Colors.white,
-                      elevation: 10,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(22),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Center(child: NebrasAppLogoWidget(size: 68)),
-                            const SizedBox(height: 12),
-                            const Text(
-                              'طلب تسجيل الدخول وتفعيل النظام',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            const Text(
-                              'Nebras SofT Pos • نسخة سطح المكتب والجوال',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
-                            ),
-                            const SizedBox(height: 14),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(color: const Color(0xFFCBD5E1)),
-                              ),
-                              child: Row(
-                                children: [
-                                  const Icon(Icons.devices_rounded, size: 20, color: Color(0xFF1545B5)),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      'معرّف الجهاز: $_deviceId',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 12.5,
-                                        color: Color(0xFF1E293B),
-                                      ),
-                                    ),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'نسخ معرّف الجهاز',
-                                    icon: const Icon(Icons.copy_rounded, size: 18),
-                                    onPressed: () {
-                                      Clipboard.setData(ClipboardData(text: _deviceId));
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('تم نسخ معرّف الجهاز')),
-                                      );
-                                    },
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 14),
-                            TextField(
-                              controller: _nameCtrl,
-                              textInputAction: TextInputAction.next,
-                              decoration: InputDecoration(
-                                labelText: 'الاسم الكامل / اسم المحل *',
-                                prefixIcon: const Icon(Icons.person_outline),
-                                isDense: true,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _phoneCtrl,
-                                    keyboardType: TextInputType.phone,
-                                    textInputAction: TextInputAction.next,
-                                    decoration: InputDecoration(
-                                      labelText: 'رقم الجوال *',
-                                      prefixIcon: const Icon(Icons.phone_android_rounded),
-                                      isDense: true,
-                                      border: OutlineInputBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                  decoration: BoxDecoration(
-                                    border: Border.all(color: Colors.grey.shade400),
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: DropdownButtonHideUnderline(
-                                    child: DropdownButton<_CountryDialItem>(
-                                      value: _selectedCountry,
-                                      items: _countries.map((c) {
-                                        return DropdownMenuItem<_CountryDialItem>(
-                                          value: c,
-                                          child: Text(
-                                            '${c.flag} ${c.dialCode}',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 13.5,
-                                            ),
-                                          ),
-                                        );
-                                      }).toList(),
-                                      onChanged: (val) {
-                                        if (val != null) {
-                                          setState(() => _selectedCountry = val);
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF16A34A),
-                                      padding: const EdgeInsets.symmetric(vertical: 11),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    onPressed: _sendViaWhatsApp,
-                                    icon: const Icon(Icons.chat_rounded, size: 18),
-                                    label: const Text('طلب عبر واتساب', style: TextStyle(fontSize: 13)),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: FilledButton.icon(
-                                    style: FilledButton.styleFrom(
-                                      backgroundColor: const Color(0xFF0284C7),
-                                      padding: const EdgeInsets.symmetric(vertical: 11),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                    ),
-                                    onPressed: _sendViaTelegram,
-                                    icon: const Icon(Icons.send_rounded, size: 18),
-                                    label: const Text('طلب عبر تليجرام', style: TextStyle(fontSize: 13)),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 14),
-                              child: Divider(height: 1),
-                            ),
-                            TextField(
-                              controller: _serialCtrl,
-                              onSubmitted: (_) => _verifyAndActivate(),
-                              decoration: InputDecoration(
-                                labelText: 'سريال التفعيل (من المطور)',
-                                hintText: 'الصق سريال التفعيل هنا',
-                                prefixIcon: const Icon(Icons.vpn_key_outlined),
-                                isDense: true,
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                            ),
-                            if (_errorText != null) ...[
-                              const SizedBox(height: 10),
-                              Text(
-                                _errorText!,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: Color(0xFFDC2626),
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 16),
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF1545B5),
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              onPressed: _verifying ? null : _verifyAndActivate,
-                              icon: _verifying
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: Colors.white,
-                                      ),
-                                    )
-                                  : const Icon(Icons.verified_user_rounded),
-                              label: const Text(
-                                'تفعيل النظام والدخول',
-                                style: TextStyle(
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
