@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'auto_updater.dart';
 import 'nebras_bot.dart';
 import 'role_manager.dart';
+import 'role_password_service.dart';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
