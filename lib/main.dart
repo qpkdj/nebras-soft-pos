@@ -2,12 +2,12 @@
 // ملف lib/main.dart — الجزء (1 من 10)
 // =============================================================================
 
-import 'role_manager.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'auto_updater.dart';
+import 'role_manager.dart';
 import 'nebras_bot.dart';
 
 import 'package:cryptography/cryptography.dart';
