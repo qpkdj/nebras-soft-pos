@@ -41,11 +41,11 @@ jobs:
       - name: Apply Windows Icon
         shell: pwsh
         run: |
-          if (-not (Test-Path "assets/app_icon_3.ico")) {
-            throw "لم يتم العثور على assets/app_icon_3.ico"
+          if (-not (Test-Path "assets/app_icon.ico")) {
+            throw "لم يتم العثور على assets/app_icon.ico"
           }
           New-Item -ItemType Directory -Force -Path "windows/runner/resources" | Out-Null
-          Copy-Item "assets/app_icon_3.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
+          Copy-Item "assets/app_icon.ico" -Destination "windows/runner/resources/app_icon.ico" -Force
 
       - name: Build Windows Release
         run: flutter build windows --release
