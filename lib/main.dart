@@ -1078,7 +1078,7 @@ class _BarcodeScannerScreenState extends State<BarcodeScannerScreen> {
                     MobileScanner(
                       controller: _controller,
                       onDetect: _onDetect,
-                      errorBuilder: (context, error, child) {
+                      errorBuilder: (context, error) {
                         final errDetail = error.errorDetails?.message ?? error.errorCode.name;
                         return Center(
                           child: Padding(
