@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'main.dart';
 import 'role_manager.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class SupabaseSyncService {
   static const String _supabaseUrl = 'https://udognrypdragwmydhmzn.supabase.co';
   static const String _publishableKey =
@@ -96,8 +98,8 @@ class SupabaseSyncService {
     final categories = await DatabaseHelper.instance.queryAllCategories();
     final products = await DatabaseHelper.instance.queryAllProducts();
 
-    final catMap = <int, String>{};
-    final catPayload = >[];
+    final Map<int, String> catMap = {};
+    final List<JsonMap> catPayload = [];
     for (final c in categories) {
       final id = c['id'] as int?;
       final name = (c['name'] ?? '').toString().trim();
@@ -119,7 +121,7 @@ class SupabaseSyncService {
       );
     }
 
-    final prodPayload = >[];
+    final List<JsonMap> prodPayload = [];
     for (final p in products) {
       final barcode = (p['barcode'] ?? '').toString().trim();
       final name = (p['name'] ?? '').toString().trim();
@@ -156,7 +158,7 @@ class SupabaseSyncService {
     final contacts = await DatabaseHelper.instance.queryContacts();
     if (contacts.isEmpty) return true;
 
-    final payload = contacts
+    final List<JsonMap> payload = contacts
         .where((c) => (c['name'] ?? '').toString().trim().isNotEmpty)
         .map((c) => {
               'store_key': storeKey,
@@ -184,7 +186,7 @@ class SupabaseSyncService {
     final storeKey = await _getStoreKey();
     final settings = await DatabaseHelper.instance.getSettingsMap();
 
-    final payload = >[];
+    final List<JsonMap> payload = [];
     for (final key in _syncableSettingKeys) {
       if (settings.containsKey(key)) {
         payload.add({
@@ -210,7 +212,7 @@ class SupabaseSyncService {
     final txns = await DatabaseHelper.instance.queryCashTransactions();
     if (txns.isEmpty) return true;
 
-    final payload = txns.take(300).map((t) {
+    final List<JsonMap> payload = txns.take(300).map((t) {
       return {
         'store_key': storeKey,
         'type': (t['type'] ?? 'in').toString(),
@@ -248,7 +250,7 @@ class SupabaseSyncService {
 
     final items = await DatabaseHelper.instance.queryInvoiceItems(invoiceId);
     final products = await DatabaseHelper.instance.queryAllProducts();
-    final prodBarcodeById = <int, String>{};
+    final Map<int, String> prodBarcodeById = {};
     for (final p in products) {
       final pid = p['id'] as int?;
       if (pid != null) {
@@ -355,7 +357,7 @@ class SupabaseSyncService {
 
     // 2) التصنيفات
     final existingCats = await DatabaseHelper.instance.queryAllCategories();
-    final catIdByName = <String, int>{};
+    final Map<String, int> catIdByName = {};
     for (final c in existingCats) {
       final name = (c['name'] ?? '').toString().trim();
       final id = c['id'] as int?;
@@ -391,7 +393,7 @@ class SupabaseSyncService {
             ? await db.query('products', where: 'barcode = ? AND is_active = 1', whereArgs: [barcode], limit: 1)
             : await db.query('products', where: 'name = ? AND is_active = 1', whereArgs: [name], limit: 1);
 
-        final values = <String, Object?>{
+        final Map<String, Object?> values = {
           'name': name,
           'category_id': catId,
           'barcode': barcode,
@@ -427,7 +429,7 @@ class SupabaseSyncService {
           limit: 1,
         );
 
-        final values = <String, Object?>{
+        final Map<String, Object?> values = {
           'name': name,
           'type': type,
           'phone': (row['phone'] ?? '').toString(),
