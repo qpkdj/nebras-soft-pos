@@ -11,6 +11,16 @@ class SupabaseSyncService {
   static const String _publishableKey =
       'sb_publishable_PEdJTNOK3EwUvFarWqlzBg_JG42WIbC';
 
+  static const Set<String> _syncableSettingKeys = {
+    'store_name',
+    'store_phone',
+    'store_address',
+    'currency_symbol',
+    'exchange_rate',
+    'receipt_footer',
+    'paper_width',
+  };
+
   static final ValueNotifier<bool> isSyncing = ValueNotifier<bool>(false);
   static final ValueNotifier<String> lastSyncStatus =
       ValueNotifier<String>('لم تتم المزامنة بعد');
@@ -48,7 +58,7 @@ class SupabaseSyncService {
       req.headers.set('Prefer', prefer);
       req.add(utf8.encode(jsonEncode(body)));
 
-      final res = await req.close().timeout(const Duration(seconds: 12));
+      final res = await req.close().timeout(const Duration(seconds: 15));
       await res.drain<void>();
       return res.statusCode >= 200 && res.statusCode < 300;
     } catch (_) {
@@ -66,7 +76,7 @@ class SupabaseSyncService {
       req.headers.set('apikey', _publishableKey);
       req.headers.set('Authorization', 'Bearer $_publishableKey');
 
-      final res = await req.close().timeout(const Duration(seconds: 12));
+      final res = await req.close().timeout(const Duration(seconds: 15));
       final text = await res.transform(utf8.decoder).join();
       if (res.statusCode >= 200 && res.statusCode < 300) {
         final decoded = jsonDecode(text);
@@ -80,19 +90,36 @@ class SupabaseSyncService {
     }
   }
 
-  /// رفع المخزون الحالي بالكامل إلى Supabase
+  /// رفع التصنيفات والمخزون الحالي إلى Supabase
   static Future<bool> pushInventorySnapshot() async {
     final storeKey = await _getStoreKey();
-    final products = await DatabaseHelper.instance.queryAllProducts();
     final categories = await DatabaseHelper.instance.queryAllCategories();
+    final products = await DatabaseHelper.instance.queryAllProducts();
 
     final catMap = <int, String>{};
+    final catPayload = >[];
     for (final c in categories) {
       final id = c['id'] as int?;
-      if (id != null) catMap[id] = (c['name'] ?? 'عام').toString();
+      final name = (c['name'] ?? '').toString().trim();
+      if (id != null && name.isNotEmpty) {
+        catMap[id] = name;
+        catPayload.add({
+          'store_key': storeKey,
+          'name': name,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
     }
 
-    final payload = >[];
+    if (catPayload.isNotEmpty) {
+      await _postJson(
+        path: 'sync_categories?on_conflict=store_key,name',
+        body: catPayload,
+        prefer: 'resolution=merge-duplicates,return=minimal',
+      );
+    }
+
+    final prodPayload = >[];
     for (final p in products) {
       final barcode = (p['barcode'] ?? '').toString().trim();
       final name = (p['name'] ?? '').toString().trim();
@@ -100,7 +127,7 @@ class SupabaseSyncService {
       final safeBarcode = barcode.isNotEmpty ? barcode : 'ID-${p['id']}';
       final catId = p['category_id'] as int?;
 
-      payload.add({
+      prodPayload.add({
         'store_key': storeKey,
         'barcode': safeBarcode,
         'name': name,
@@ -115,15 +142,96 @@ class SupabaseSyncService {
       });
     }
 
-    if (payload.isEmpty) return true;
+    if (prodPayload.isEmpty) return true;
     return _postJson(
       path: 'sync_products?on_conflict=store_key,barcode',
+      body: prodPayload,
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    );
+  }
+
+  /// رفع العملاء والموردين وأرصدتهم
+  static Future<bool> pushContactsSnapshot() async {
+    final storeKey = await _getStoreKey();
+    final contacts = await DatabaseHelper.instance.queryContacts();
+    if (contacts.isEmpty) return true;
+
+    final payload = contacts
+        .where((c) => (c['name'] ?? '').toString().trim().isNotEmpty)
+        .map((c) => {
+              'store_key': storeKey,
+              'type': (c['type'] ?? 'customer').toString(),
+              'name': (c['name'] ?? '').toString().trim(),
+              'phone': (c['phone'] ?? '').toString(),
+              'address': (c['address'] ?? '').toString(),
+              'balance': (c['balance'] as num?)?.toDouble() ?? 0.0,
+              'notes': (c['notes'] ?? '').toString(),
+              'created_at': (c['created_at'] ?? DateTime.now().toUtc().toIso8601String()).toString(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            })
+        .toList();
+
+    if (payload.isEmpty) return true;
+    return _postJson(
+      path: 'sync_contacts?on_conflict=store_key,type,name',
       body: payload,
       prefer: 'resolution=merge-duplicates,return=minimal',
     );
   }
 
-  /// رفع فاتورة مبيعات محددة (مثلاً مبيعات العامل) + تحديث المخزون المتبقي
+  /// رفع إعدادات المتجر الأساسية فقط (دون سريال التفعيل ومعرّف الجهاز)
+  static Future<bool> pushSettingsSnapshot() async {
+    final storeKey = await _getStoreKey();
+    final settings = await DatabaseHelper.instance.getSettingsMap();
+
+    final payload = >[];
+    for (final key in _syncableSettingKeys) {
+      if (settings.containsKey(key)) {
+        payload.add({
+          'store_key': storeKey,
+          'setting_key': key,
+          'setting_value': settings[key] ?? '',
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
+    }
+
+    if (payload.isEmpty) return true;
+    return _postJson(
+      path: 'sync_settings?on_conflict=store_key,setting_key',
+      body: payload,
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    );
+  }
+
+  /// رفع حركات الصندوق والمصاريف والمحافظ
+  static Future<bool> pushCashTransactionsSnapshot() async {
+    final storeKey = await _getStoreKey();
+    final txns = await DatabaseHelper.instance.queryCashTransactions();
+    if (txns.isEmpty) return true;
+
+    final payload = txns.take(300).map((t) {
+      return {
+        'store_key': storeKey,
+        'type': (t['type'] ?? 'in').toString(),
+        'amount': (t['amount'] as num?)?.toDouble() ?? 0.0,
+        'category': (t['category'] ?? '').toString(),
+        'description': (t['description'] ?? '').toString(),
+        'payment_channel': (t['payment_channel'] ?? 'cash').toString(),
+        'wallet_name': (t['wallet_name'] ?? '').toString(),
+        'wallet_ref': (t['wallet_ref'] ?? '').toString(),
+        'created_at': (t['created_at'] ?? DateTime.now().toIso8601String()).toString(),
+      };
+    }).toList();
+
+    return _postJson(
+      path: 'sync_cash_transactions?on_conflict=store_key,created_at,type,amount,category',
+      body: payload,
+      prefer: 'resolution=merge-duplicates,return=minimal',
+    );
+  }
+
+  /// رفع فاتورة محددة (مبيعات أو مشتريات) + تحديث المخزون
   static Future<bool> pushSaleInvoiceById(int invoiceId) async {
     final db = await DatabaseHelper.instance.database;
     final invRows = await db.query(
@@ -153,10 +261,11 @@ class SupabaseSyncService {
     final isCashier = RoleManager.isCashierMode.value;
 
     final invoiceOk = await _postJson(
-      path: 'sync_sales_invoices?on_conflict=store_key,invoice_number',
+      path: 'sync_invoices?on_conflict=store_key,invoice_number',
       body: {
         'store_key': storeKey,
         'invoice_number': invNum,
+        'invoice_type': (inv['type'] ?? 'sale').toString(),
         'device_id': deviceId,
         'is_cashier_sale': isCashier,
         'contact_name': (inv['contact_name'] ?? 'عميل نقدي').toString(),
@@ -191,44 +300,80 @@ class SupabaseSyncService {
       }).toList();
 
       await _postJson(
-        path:
-            'sync_sale_items?on_conflict=store_key,invoice_number,product_name,quantity,unit_price',
+        path: 'sync_invoice_items?on_conflict=store_key,invoice_number,product_name,quantity,unit_price',
         body: itemPayload,
         prefer: 'resolution=merge-duplicates,return=minimal',
       );
     }
 
     await pushInventorySnapshot();
+    await pushContactsSnapshot();
+    await pushCashTransactionsSnapshot();
     return invoiceOk;
   }
 
-  /// سحب المخزون المتبقي ومبيعات العامل من Supabase إلى قاعدة البيانات المحلية
+  /// رفع أحدث الفواتير المحلية (مبيعات ومشتريات)
+  static Future<void> pushRecentInvoicesSnapshot() async {
+    final invoices = await DatabaseHelper.instance.queryInvoices();
+    for (final inv in invoices.take(100)) {
+      final id = inv['id'] as int?;
+      if (id != null) {
+        await pushSaleInvoiceById(id);
+      }
+    }
+  }
+
+  /// سحب جميع البيانات من Supabase إلى قاعدة البيانات المحلية دون تكرار
   static Future<bool> pullToLocal() async {
     final storeKey = await _getStoreKey();
     final encodedKey = Uri.encodeComponent(storeKey);
 
-    final remoteProducts = await _getJson(
-      'sync_products?store_key=eq.$encodedKey&order=id.desc',
-    );
-    final remoteInvoices = await _getJson(
-      'sync_sales_invoices?store_key=eq.$encodedKey&order=id.desc&limit=200',
-    );
+    final remoteSettings = await _getJson('sync_settings?store_key=eq.$encodedKey');
+    final remoteCategories = await _getJson('sync_categories?store_key=eq.$encodedKey&order=id.asc');
+    final remoteProducts = await _getJson('sync_products?store_key=eq.$encodedKey&order=id.desc');
+    final remoteContacts = await _getJson('sync_contacts?store_key=eq.$encodedKey&order=id.asc');
+    final remoteInvoices = await _getJson('sync_invoices?store_key=eq.$encodedKey&order=id.desc&limit=200');
+    final remoteCashTxns = await _getJson('sync_cash_transactions?store_key=eq.$encodedKey&order=id.desc&limit=300');
 
-    if (remoteProducts == null && remoteInvoices == null) {
+    if (remoteProducts == null && remoteInvoices == null && remoteContacts == null) {
       return false;
     }
 
     final db = await DatabaseHelper.instance.database;
 
-    if (remoteProducts != null) {
-      final categories = await DatabaseHelper.instance.queryAllCategories();
-      final catIdByName = <String, int>{};
-      for (final c in categories) {
-        final name = (c['name'] ?? '').toString().trim();
-        final id = c['id'] as int?;
-        if (name.isNotEmpty && id != null) catIdByName[name] = id;
+    // 1) الإعدادات
+    if (remoteSettings != null) {
+      for (final row in remoteSettings) {
+        if (row is! Map) continue;
+        final k = (row['setting_key'] ?? '').toString().trim();
+        final v = (row['setting_value'] ?? '').toString();
+        if (_syncableSettingKeys.contains(k) && v.isNotEmpty) {
+          await DatabaseHelper.instance.saveSetting(k, v);
+        }
       }
+    }
 
+    // 2) التصنيفات
+    final existingCats = await DatabaseHelper.instance.queryAllCategories();
+    final catIdByName = <String, int>{};
+    for (final c in existingCats) {
+      final name = (c['name'] ?? '').toString().trim();
+      final id = c['id'] as int?;
+      if (name.isNotEmpty && id != null) catIdByName[name] = id;
+    }
+    if (remoteCategories != null) {
+      for (final row in remoteCategories) {
+        if (row is! Map) continue;
+        final name = (row['name'] ?? '').toString().trim();
+        if (name.isNotEmpty && !catIdByName.containsKey(name)) {
+          final newId = await db.insert('categories', {'name': name});
+          catIdByName[name] = newId;
+        }
+      }
+    }
+
+    // 3) المخزون والمنتجات
+    if (remoteProducts != null) {
       for (final row in remoteProducts) {
         if (row is! Map) continue;
         final barcode = (row['barcode'] ?? '').toString().trim();
@@ -243,18 +388,8 @@ class SupabaseSyncService {
         }
 
         final existing = barcode.isNotEmpty
-            ? await db.query(
-                'products',
-                where: 'barcode = ? AND is_active = 1',
-                whereArgs: [barcode],
-                limit: 1,
-              )
-            : await db.query(
-                'products',
-                where: 'name = ? AND is_active = 1',
-                whereArgs: [name],
-                limit: 1,
-              );
+            ? await db.query('products', where: 'barcode = ? AND is_active = 1', whereArgs: [barcode], limit: 1)
+            : await db.query('products', where: 'name = ? AND is_active = 1', whereArgs: [name], limit: 1);
 
         final values = <String, Object?>{
           'name': name,
@@ -270,18 +405,47 @@ class SupabaseSyncService {
         };
 
         if (existing.isNotEmpty) {
-          await db.update(
-            'products',
-            values,
-            where: 'id = ?',
-            whereArgs: [existing.first['id']],
-          );
+          await db.update('products', values, where: 'id = ?', whereArgs: [existing.first['id']]);
         } else {
           await db.insert('products', values);
         }
       }
     }
 
+    // 4) العملاء والموردين
+    if (remoteContacts != null) {
+      for (final row in remoteContacts) {
+        if (row is! Map) continue;
+        final name = (row['name'] ?? '').toString().trim();
+        final type = (row['type'] ?? 'customer').toString().trim();
+        if (name.isEmpty) continue;
+
+        final existing = await db.query(
+          'contacts',
+          where: 'type = ? AND name = ?',
+          whereArgs: [type, name],
+          limit: 1,
+        );
+
+        final values = <String, Object?>{
+          'name': name,
+          'type': type,
+          'phone': (row['phone'] ?? '').toString(),
+          'address': (row['address'] ?? '').toString(),
+          'balance': (row['balance'] as num?)?.toDouble() ?? 0.0,
+          'notes': (row['notes'] ?? '').toString(),
+          'created_at': (row['created_at'] ?? DateTime.now().toIso8601String()).toString(),
+        };
+
+        if (existing.isNotEmpty) {
+          await db.update('contacts', values, where: 'id = ?', whereArgs: [existing.first['id']]);
+        } else {
+          await db.insert('contacts', values);
+        }
+      }
+    }
+
+    // 5) الفواتير (مبيعات + مشتريات)
     if (remoteInvoices != null) {
       for (final inv in remoteInvoices) {
         if (inv is! Map) continue;
@@ -296,39 +460,32 @@ class SupabaseSyncService {
         );
         if (exists.isNotEmpty) continue;
 
+        final invType = (inv['invoice_type'] ?? 'sale').toString();
         final isCashierSale = inv['is_cashier_sale'] == true;
         final baseNotes = (inv['notes'] ?? '').toString().trim();
         final tag = isCashierSale ? '[مبيعات العامل]' : '[مزامنة]';
         final mergedNotes = baseNotes.isEmpty ? tag : '$tag $baseNotes';
 
-        final paid = (inv['paid'] as num?)?.toDouble() ?? 0.0;
-        final payMethod = (inv['payment_method'] ?? 'cash').toString();
-        final walletName = (inv['wallet_name'] ?? '').toString();
-        final walletRef = (inv['wallet_ref'] ?? '').toString();
-        final createdAt =
-            (inv['created_at'] ?? DateTime.now().toIso8601String()).toString();
-        final contactName = (inv['contact_name'] ?? 'عميل نقدي').toString();
-
         final localInvId = await db.insert('invoices', {
           'invoice_number': invNum,
-          'type': 'sale',
+          'type': invType,
           'contact_id': null,
-          'contact_name': contactName,
+          'contact_name': (inv['contact_name'] ?? (invType == 'sale' ? 'عميل نقدي' : 'مورد نقدي')).toString(),
           'subtotal': (inv['subtotal'] as num?)?.toDouble() ?? 0.0,
           'discount': (inv['discount'] as num?)?.toDouble() ?? 0.0,
           'tax': (inv['tax'] as num?)?.toDouble() ?? 0.0,
           'total': (inv['total'] as num?)?.toDouble() ?? 0.0,
-          'paid': paid,
+          'paid': (inv['paid'] as num?)?.toDouble() ?? 0.0,
           'remaining': (inv['remaining'] as num?)?.toDouble() ?? 0.0,
-          'payment_method': payMethod,
-          'wallet_name': walletName,
-          'wallet_ref': walletRef,
+          'payment_method': (inv['payment_method'] ?? 'cash').toString(),
+          'wallet_name': (inv['wallet_name'] ?? '').toString(),
+          'wallet_ref': (inv['wallet_ref'] ?? '').toString(),
           'notes': mergedNotes,
-          'created_at': createdAt,
+          'created_at': (inv['created_at'] ?? DateTime.now().toIso8601String()).toString(),
         });
 
         final remoteItems = await _getJson(
-          'sync_sale_items?store_key=eq.$encodedKey&invoice_number=eq.${Uri.encodeComponent(invNum)}',
+          'sync_invoice_items?store_key=eq.$encodedKey&invoice_number=eq.${Uri.encodeComponent(invNum)}',
         );
         if (remoteItems != null) {
           for (final it in remoteItems) {
@@ -344,38 +501,59 @@ class SupabaseSyncService {
             });
           }
         }
+      }
+    }
 
-        if (paid > 0) {
-          final isWallet = payMethod == 'wallet';
-          await db.insert('cash_transactions', {
-            'type': 'in',
-            'amount': paid,
-            'category': isWallet ? 'مبيعات محفظة ($walletName)' : 'مبيعات',
-            'description': '$tag فاتورة $invNum ($contactName)',
-            'payment_channel': isWallet ? 'wallet' : 'cash',
-            'wallet_name': isWallet ? walletName : '',
-            'wallet_ref': isWallet ? walletRef : '',
-            'contact_id': null,
-            'created_at': createdAt,
-          });
-        }
+    // 6) حركات الصندوق والمصاريف
+    if (remoteCashTxns != null) {
+      for (final t in remoteCashTxns) {
+        if (t is! Map) continue;
+        final createdAt = (t['created_at'] ?? '').toString().trim();
+        final type = (t['type'] ?? 'in').toString();
+        final amount = (t['amount'] as num?)?.toDouble() ?? 0.0;
+        final category = (t['category'] ?? '').toString();
+        if (createdAt.isEmpty) continue;
+
+        final exists = await db.query(
+          'cash_transactions',
+          where: 'created_at = ? AND type = ? AND amount = ? AND category = ?',
+          whereArgs: [createdAt, type, amount, category],
+          limit: 1,
+        );
+        if (exists.isNotEmpty) continue;
+
+        await db.insert('cash_transactions', {
+          'type': type,
+          'amount': amount,
+          'category': category,
+          'description': (t['description'] ?? '').toString(),
+          'payment_channel': (t['payment_channel'] ?? 'cash').toString(),
+          'wallet_name': (t['wallet_name'] ?? '').toString(),
+          'wallet_ref': (t['wallet_ref'] ?? '').toString(),
+          'contact_id': null,
+          'created_at': createdAt,
+        });
       }
     }
 
     return true;
   }
 
-  /// مزامنة كاملة: رفع المحلي ثم سحب التحديثات القادمة من الأجهزة الأخرى
+  /// مزامنة كاملة للنظام: رفع المحلي ثم سحب التحديثات من الأجهزة الأخرى
   static Future<bool> syncNow() async {
     if (isSyncing.value) return false;
     isSyncing.value = true;
     try {
+      await pushSettingsSnapshot();
       await pushInventorySnapshot();
+      await pushContactsSnapshot();
+      await pushCashTransactionsSnapshot();
       final pulled = await pullToLocal();
+
       final nowLabel =
           DateTime.now().toIso8601String().replaceAll('T', ' ').split('.').first;
       if (pulled) {
-        lastSyncStatus.value = 'تمت المزامنة: $nowLabel';
+        lastSyncStatus.value = 'تمت المزامنة الشاملة: $nowLabel';
         return true;
       } else {
         lastSyncStatus.value = 'تعذر الاتصال بالسيرفر (يعمل محلياً)';
