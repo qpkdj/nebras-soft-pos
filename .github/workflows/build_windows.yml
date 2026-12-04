@@ -1,42 +1,26 @@
-name: Build & Release (Windows Only)
+name: Build & Release (Windows + Android)
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
-      version_tag:
-        description: 'رقم الإصدار الجديد (مثال: v1.2.0)'
+      version:
+        description: 'رقم الإصدار (مثال: v1.2.1)'
         required: true
-        default: 'v1.2.0'
-        type: string
+        default: 'v1.2.1'
       release_notes:
-        description: 'ملخص التحديثات الجديدة في هذا الإصدار'
+        description: 'ملاحظات التحديث (اكتب [إجباري] للتحديث الإلزامي)'
         required: false
-        default: 'إصدار محدث لنظام Nebras SofT Pos لنظام ويندوز (64-bit) يتضمن دعم قارئ الباركود USB والباركود التسلسلي وعداد المتبقي ومساعد نبراس الذكي.'
-        type: string
+        default: 'تحسينات وإصلاحات جديدة للنظام.'
 
 permissions:
   contents: write
 
 jobs:
-  build_and_release_windows:
-    name: بناء ونشر نسخة الويندوز المحدثة
+  build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: تحديد رقم الإصدار
-        id: ver
-        shell: pwsh
-        run: |
-          $rawTag = "${{ github.event_name == 'workflow_dispatch' && inputs.version_tag || github.ref_name }}"
-          $cleanVer = $rawTag -replace '^v', ''
-          $normTag = "v$cleanVer"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "tag=$normTag"
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "clean_version=$cleanVer"
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -44,142 +28,89 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Prepare Windows Folder and Multi-Size App Icon (ICO)
-        shell: pwsh
-        run: |
-          flutter config --enable-windows-desktop
-          if (!(Test-Path "windows\CMakeLists.txt")) {
-            flutter create --platforms=windows .
-          }
-          if (Test-Path "build\windows") {
-            Remove-Item -Path "build\windows" -Recurse -Force -ErrorAction SilentlyContinue
-          }
-
-          $resDir = "windows\runner\resources"
-          if (!(Test-Path $resDir)) {
-            New-Item -ItemType Directory -Path $resDir -Force | Out-Null
-          }
-          $icoDest = Join-Path $resDir "app_icon.ico"
-
-          Add-Type -AssemblyName System.Drawing
-          if (Test-Path "app_icon.png") {
-            $baseBmp = [System.Drawing.Bitmap]::FromFile("app_icon.png")
-          } else {
-            $baseBmp = New-Object System.Drawing.Bitmap(256, 256)
-            $g = [System.Drawing.Graphics]::FromImage($baseBmp)
-            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            $g.Clear([System.Drawing.Color]::FromArgb(21, 69, 181))
-            $font = New-Object System.Drawing.Font("Arial", 96, [System.Drawing.FontStyle]::Bold)
-            $brush = [System.Drawing.Brushes]::White
-            $sf = New-Object System.Drawing.StringFormat
-            $sf.Alignment = [System.Drawing.StringAlignment]::Center
-            $sf.LineAlignment = [System.Drawing.StringAlignment]::Center
-            $rect = New-Object System.Drawing.RectangleF(0, 0, 256, 256)
-            $g.DrawString("NS", $font, $brush, $rect, $sf)
-            $g.Dispose()
-          }
-
-          $sizes = @(256, 64, 48, 32, 16)
-          $pngFrames = @()
-          foreach ($sz in $sizes) {
-            $resized = New-Object System.Drawing.Bitmap($sz, $sz)
-            $rg = [System.Drawing.Graphics]::FromImage($resized)
-            $rg.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-            $rg.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
-            $rg.DrawImage($baseBmp, 0, 0, $sz, $sz)
-            $rg.Dispose()
-
-            $ms = New-Object System.IO.MemoryStream
-            $resized.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-            $pngFrames += ,($ms.ToArray())
-            $resized.Dispose()
-            $ms.Dispose()
-          }
-          $baseBmp.Dispose()
-
-          $icoStream = New-Object System.IO.MemoryStream
-          $bw = New-Object System.IO.BinaryWriter($icoStream)
-          $count = $sizes.Count
-          $bw.Write([UInt16]0)
-          $bw.Write([UInt16]1)
-          $bw.Write([UInt16]$count)
-
-          $offset = 6 + (16 * $count)
-          for ($i = 0; $i -lt $count; $i++) {
-            $sz = $sizes[$i]
-            $wByte = if ($sz -ge 256) { [Byte]0 } else { [Byte]$sz }
-            $hByte = if ($sz -ge 256) { [Byte]0 } else { [Byte]$sz }
-            $bytes = $pngFrames[$i]
-            $bw.Write($wByte)
-            $bw.Write($hByte)
-            $bw.Write([Byte]0)
-            $bw.Write([Byte]0)
-            $bw.Write([UInt16]1)
-            $bw.Write([UInt16]32)
-            $bw.Write([UInt32]$bytes.Length)
-            $bw.Write([UInt32]$offset)
-            $offset += $bytes.Length
-          }
-
-          for ($i = 0; $i -lt $count; $i++) {
-            $bw.Write($pngFrames[$i])
-          }
-          $bw.Flush()
-          [System.IO.File]::WriteAllBytes($icoDest, $icoStream.ToArray())
-          $bw.Dispose()
-          $icoStream.Dispose()
-
       - name: Install dependencies
         run: flutter pub get
 
       - name: Build Windows Release
+        run: flutter build windows --release
+
+      - name: Build Inno Setup Installer
         shell: pwsh
         run: |
-          for ($i = 1; $i -le 3; $i++) {
-            flutter build windows --release
-            if ($LASTEXITCODE -eq 0) { exit 0 }
-            Start-Sleep -Seconds 5
-          }
-          exit 1
+          iscc installer.iss
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $exe = Get-ChildItem -Path . -Recurse -Filter "NebrasSoft_Setup*.exe" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (-not $exe) { throw "لم يتم العثور على ملف المثبّت EXE بعد تشغيل Inno Setup" }
+          Copy-Item $exe.FullName -Destination "dist/NebrasSoft_Setup_${{ inputs.version }}.exe"
 
-      - name: Package Single EXE via Inno Setup
-        shell: pwsh
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/NebrasSoft_Setup_${{ inputs.version }}.exe
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Ensure Android platform exists
         run: |
-          $releaseDir = "build\windows\x64\runner\Release"
-          if (!(Test-Path $releaseDir)) {
-            $releaseDir = "build\windows\runner\Release"
-          }
-          $exeFile = Get-ChildItem -Path $releaseDir -Filter "*.exe" | Select-Object -First 1
-          if (-not $exeFile) {
-            throw "لم يتم العثور على ملف التشغيل داخل $releaseDir"
-          }
-          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (!(Test-Path $iscc)) {
-            choco install innosetup -y
-          }
-          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.clean_version }}" "/DMyAppExeName=$($exeFile.Name)" "/DReleaseDir=$releaseDir" installer.iss
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android .
+          fi
 
-      - name: Publish GitHub Release
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android Release APK
+        run: |
+          flutter build apk --release
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/NebrasSoft_Pos_${{ inputs.version }}.apk"
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/NebrasSoft_Pos_${{ inputs.version }}.apk
+
+  publish-release:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: release-assets
+
+      - name: Download Android Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release-assets
+
+      - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: "النظام المحاسبي - نبراس SofT (${{ steps.ver.outputs.tag }})"
-          body: ${{ github.event_name == 'workflow_dispatch' && inputs.release_notes || 'إصدار محدث لنظام Nebras SofT Pos لنظام ويندوز (64-bit).' }}
-          generate_release_notes: true
-          files: installer_output/*.exe
+          tag_name: ${{ inputs.version }}
+          name: Nebras SofT Pos ${{ inputs.version }}
+          body: ${{ inputs.release_notes }}
           make_latest: true
-
-      - name: Cleanup temporary files
-        if: always()
-        shell: pwsh
-        run: |
-          $tempPaths = @(
-            "installer_output",
-            "build\windows\x64\runner\Release",
-            "build\windows\runner\Release"
-          )
-          foreach ($target in $tempPaths) {
-            if (Test-Path $target) {
-              Remove-Item -Path $target -Recurse -Force -ErrorAction SilentlyContinue
-            }
-          }
+          files: |
+            release-assets/NebrasSoft_Setup_${{ inputs.version }}.exe
+            release-assets/NebrasSoft_Pos_${{ inputs.version }}.apk
