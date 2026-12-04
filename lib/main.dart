@@ -10,6 +10,7 @@ import 'auto_updater.dart';
 import 'nebras_bot.dart';
 import 'role_manager.dart';
 import 'role_password_service.dart';
+import 'supabase_sync.dart';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:file_picker/file_picker.dart';
@@ -2870,6 +2871,7 @@ class _SalesScreenState extends State<SalesScreen> {
                               walletRef: payMode == 'wallet' ? walletRefCtrl.text.trim() : '',
                               notes: notesCtrl.text.trim(),
                             );
+                            unawaited(SupabaseSyncService.pushSaleInvoiceById(invId));
 
                             if (ctx.mounted) Navigator.of(ctx).pop();
                             setState(() {
@@ -3368,11 +3370,19 @@ class _SalesScreenState extends State<SalesScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 6),
                     child: FilledButton.tonalIcon(
-                      onPressed: () => RoleManager.verifyManagerPin(
-                        context,
-                        title: 'فتح النظام الكامل (المدير)',
-                        unlockFullSystem: true,
-                      ),
+                      onPressed: () async {
+                        final ok = await RolePasswordService.promptRoleLogin(
+                          context,
+                          role: 'accountant',
+                          roleTitle: 'المدير المحاسبي',
+                        );
+                        if (!ok || !context.mounted) return;
+                        await RoleManager.verifyManagerPin(
+                          context,
+                          title: 'فتح النظام الكامل (المدير)',
+                          unlockFullSystem: true,
+                        );
+                      },
                       icon: const Icon(Icons.admin_panel_settings_outlined, size: 18),
                       label: const Text('دخول المدير'),
                     ),
@@ -6268,6 +6278,23 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
                       subtitle: const Text('تغيير رمز PIN الخاص بقفل النظام للعامل (الافتراضي: 1234)'),
                       trailing: const Icon(Icons.chevron_left),
                       onTap: () => RoleManager.openChangePinDialog(context),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: Colors.white,
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFEDE9FE),
+                        child: Icon(Icons.manage_accounts_rounded, color: Color(0xFF7C3AED)),
+                      ),
+                      title: const Text(
+                        'كلمات مرور الكاشير والمدير المحاسبي',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: const Text('إنشاء أو تعديل أو إلغاء كلمة مرور كل دور'),
+                      trailing: const Icon(Icons.chevron_left),
+                      onTap: () => RolePasswordService.showAdminSetPasswordsDialog(context),
                     ),
                   ),
                   const SizedBox(height: 12),
