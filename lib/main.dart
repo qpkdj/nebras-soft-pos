@@ -1569,6 +1569,7 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     super.initState();
     nebrasBotVisible.value = true;
     _loadDashboardData();
+    RoleManager.loadRoleState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       NebrasAutoUpdater.checkForUpdates(context, silent: true);
     });
@@ -1839,6 +1840,13 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
                     ),
                   ],
                 ),
+              ),
+              IconButton(
+                tooltip: 'تفعيل وضع الكاشير (قفل النظام للعامل)',
+                onPressed: () async {
+                  await RoleManager.enableCashierMode();
+                },
+                icon: const Icon(Icons.lock_person_rounded, color: Color(0xFFFDE047)),
               ),
               IconButton(
                 tooltip: 'تحديث البيانات',
@@ -2115,24 +2123,32 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   Widget build(BuildContext context) {
     final isDesktop = MediaQuery.of(context).size.width >= 900;
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        backgroundColor: const Color(0xFFF3F4F6),
-        body: isDesktop
-            ? Row(
-                children: [
-                  _buildDesktopSidebar(),
-                  Expanded(child: _buildDesktopActivePage()),
-                ],
-              )
-            : SafeArea(child: _buildDashboardContent(isDesktop: false)),
-      ),
+    return ValueListenableBuilder<bool>(
+      valueListenable: RoleManager.isCashierMode,
+      builder: (_, isCashier, __) {
+        if (isCashier) {
+          return const SalesScreen();
+        }
+        return Directionality(
+          textDirection: TextDirection.rtl,
+          child: Scaffold(
+            backgroundColor: const Color(0xFFF3F4F6),
+            body: isDesktop
+                ? Row(
+                    children: [
+                      _buildDesktopSidebar(),
+                      Expanded(child: _buildDesktopActivePage()),
+                    ],
+                  )
+                : SafeArea(child: _buildDashboardContent(isDesktop: false)),
+          ),
+        );
+      },
     );
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (محدّثة بالباركود التسلسلي والمحافظ وQR)
+// ملف lib/main.dart — الجزء (6 من 10): شاشة المبيعات المتجاوبة (مع صلاحيات الكاشير)
 // =============================================================================
 
 class SalesScreen extends StatefulWidget {
@@ -2357,10 +2373,13 @@ class _SalesScreenState extends State<SalesScreen> {
               const SizedBox(height: 10),
               TextField(
                 controller: priceCtrl,
+                enabled: !RoleManager.isCashierMode.value,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'سعر الوحدة',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: RoleManager.isCashierMode.value
+                      ? 'سعر الوحدة (مقفل للكاشير)'
+                      : 'سعر الوحدة',
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ],
@@ -2555,6 +2574,14 @@ class _SalesScreenState extends State<SalesScreen> {
   }
 
   Future<void> _openDiscountDialog() async {
+    if (RoleManager.isCashierMode.value) {
+      final ok = await RoleManager.verifyManagerPin(
+        context,
+        title: 'إذن المدير مطلوب لعمل خصم',
+      );
+      if (!ok || !mounted) return;
+    }
+
     final discCtrl = TextEditingController(text: _discount > 0 ? _discount.toString() : '');
     await showDialog<void>(
       context: context,
@@ -3358,6 +3385,19 @@ class _SalesScreenState extends State<SalesScreen> {
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17.5),
               ),
               actions: [
+                if (RoleManager.isCashierMode.value)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => RoleManager.verifyManagerPin(
+                        context,
+                        title: 'فتح النظام الكامل (المدير)',
+                        unlockFullSystem: true,
+                      ),
+                      icon: const Icon(Icons.admin_panel_settings_outlined, size: 18),
+                      label: const Text('دخول المدير'),
+                    ),
+                  ),
                 if (isDesktop)
                   const Center(
                     child: Padding(
@@ -6232,6 +6272,20 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
                           ),
                         ],
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: Colors.white,
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFFEF3C7),
+                        child: Icon(Icons.lock_reset_rounded, color: Color(0xFFD97706)),
+                      ),
+                      title: const Text('الرقم السري للمدير (صلاحيات الكاشير)', style: TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: const Text('تغيير رمز PIN الخاص بقفل النظام للعامل (الافتراضي: 1234)'),
+                      trailing: const Icon(Icons.chevron_left),
+                      onTap: () => RoleManager.openChangePinDialog(context),
                     ),
                   ),
                   const SizedBox(height: 12),
