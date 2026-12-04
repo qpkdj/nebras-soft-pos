@@ -28,13 +28,12 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Windows platform is properly configured
+      - name: Configure Windows platform cleanly
         shell: pwsh
         run: |
           flutter config --enable-windows-desktop
-          if (-not (Test-Path "windows/CMakeLists.txt")) {
-            flutter create --platforms=windows .
-          }
+          Remove-Item -Recurse -Force windows -ErrorAction SilentlyContinue
+          flutter create --platforms=windows .
 
       - name: Install dependencies
         run: flutter pub get
@@ -75,11 +74,16 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Android platform is properly configured
+      - name: Configure Android platform cleanly
         run: |
-          if [ ! -f "android/app/build.gradle.kts" ] && [ ! -f "android/app/build.gradle" ]; then
-            flutter create --platforms=android .
-          fi
+          rm -rf android
+          flutter create --platforms=android .
+
+      - name: Customize Android Name & Permissions
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/android:label="[^"]*"/android:label="Nebras SofT Pos"/' "$MANIFEST"
+          sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
 
       - name: Install dependencies
         run: flutter pub get
