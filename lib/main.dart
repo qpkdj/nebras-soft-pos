@@ -2,6 +2,7 @@
 // ملف lib/main.dart — الجزء (1 من 10)
 // =============================================================================
 
+import 'role_manager.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
