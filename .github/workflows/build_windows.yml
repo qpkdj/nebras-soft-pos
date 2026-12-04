@@ -28,10 +28,11 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Windows platform exists
+      - name: Ensure Windows platform is properly configured
         shell: pwsh
         run: |
-          if (-not (Test-Path "windows")) {
+          flutter config --enable-windows-desktop
+          if (-not (Test-Path "windows/CMakeLists.txt")) {
             flutter create --platforms=windows .
           }
 
@@ -74,38 +75,10 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Ensure Android platform exists
+      - name: Ensure Android platform is properly configured
         run: |
-          if [ ! -d "android" ]; then
+          if [ ! -f "android/app/build.gradle.kts" ] && [ ! -f "android/app/build.gradle" ]; then
             flutter create --platforms=android .
-          fi
-
-      - name: Force compileSdk 36 for all Android subprojects
-        run: |
-          if [ -f "android/build.gradle.kts" ]; then
-            cat << 'EOF' >> android/build.gradle.kts
-
-          subprojects {
-              afterEvaluate {
-                  extensions.findByType<com.android.build.gradle.BaseExtension>()?.apply {
-                      compileSdkVersion(36)
-                  }
-              }
-          }
-          EOF
-          elif [ -f "android/build.gradle" ]; then
-            cat << 'EOF' >> android/build.gradle
-
-          subprojects {
-              afterEvaluate { project ->
-                  if (project.hasProperty('android')) {
-                      project.android {
-                          compileSdkVersion 36
-                      }
-                  }
-              }
-          }
-          EOF
           fi
 
       - name: Install dependencies
