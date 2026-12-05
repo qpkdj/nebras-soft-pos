@@ -56,7 +56,6 @@ class SupabaseSyncService {
         'application/json; charset=utf-8',
       );
       req.headers.set('apikey', _publishableKey);
-      req.headers.set('Authorization', 'Bearer $_publishableKey');
       req.headers.set('Prefer', prefer);
       req.add(utf8.encode(jsonEncode(body)));
 
@@ -76,7 +75,6 @@ class SupabaseSyncService {
       final uri = Uri.parse('$_supabaseUrl/rest/v1/$queryPath');
       final req = await client.getUrl(uri);
       req.headers.set('apikey', _publishableKey);
-      req.headers.set('Authorization', 'Bearer $_publishableKey');
 
       final res = await req.close().timeout(const Duration(seconds: 15));
       final text = await res.transform(utf8.decoder).join();
