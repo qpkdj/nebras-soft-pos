@@ -136,11 +136,11 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         text: isCashier
             ? 'أهلاً بك في وضع الكاشير!\n• اسألني عن أي منتج: "سعر شاحن"\n• امسح الباركود بزر الكاميرا لمعرفة السعر والمخزون\n• أو احسب أي رقم مباشرة مثل: 1500 * 3'
             : 'أهلاً بك في مساعد نبراس الذكي Ultra!\nأوامر سريعة يمكنك تجربتها الآن:\n'
-                '• "تقفيل اليوم" • "تقرير الشهر" • "طرق الدفع"\n'
-                '• "الأكثر مبيعاً" • "الراكدة" • "مقارنة اليوم"\n'
+                '• "تقفيل اليوم" • "تحليل المتجر" • "أفضل العملاء"\n'
+                '• "تقرير الشهر" • "طرق الدفع" • "الراكدة"\n'
                 '• "مصروف 500 كهرباء" • "قبض 2000 صيانة"\n'
-                '• "تحصيل 5000 من أحمد" • "تذكير أحمد"\n'
-                '• "منتج شاحن سعر 1500 كمية 10"',
+                '• "تحصيل 5000 من [اسم العميل]" • "تذكير [اسم العميل]"\n'
+                '• "تعديل سعر [منتج] الى 2000" • "زود [منتج] 15"',
       ),
     );
   }
@@ -286,13 +286,310 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     final currency = (settings['currency_symbol'] ?? 'ريال').trim();
     final storeName = (settings['store_name'] ?? 'نبراس SofT').trim();
 
-    // 0) آلة حاسبة سريعة (متاحة للجميع)
+    // =========================================================================
+    // التحيات والردود الودية واليمنية (متاحة للجميع)
+    // =========================================================================
+    if (q.contains('السلام عليكم') || q == 'سلام' || q.startsWith('سلام ')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'وعليكم السلام ورحمة الله وبركاته! أهلاً بك في $storeName، كيف أقدر أخدمك اليوم؟',
+      );
+    }
+
+    if (q == 'مرحبا' ||
+        q == 'مرحباً' ||
+        q.startsWith('اهلا') ||
+        q.startsWith('أهلا') ||
+        q.startsWith('هلا') ||
+        q == 'هاي' ||
+        q == 'hello' ||
+        q == 'hi') {
+      return _BotMessage(
+        isUser: false,
+        text: 'أهلاً وسهلاً بك! نورت $storeName. تفضل بأمرك أو سؤالك.',
+      );
+    }
+
+    if (q.contains('حياك') ||
+        q.contains('الله يحييك') ||
+        q.contains('يا هلا') ||
+        q.contains('مراحب') ||
+        q.contains('ارحب') ||
+        q.contains('أرحب')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'الله يحييك ويبقيك يا غالي! منوّر النظام، آمر وتدلل.',
+      );
+    }
+
+    if (q.contains('صباح الخير') || q.contains('صباح النور')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'صباح النور والسرور! أتمنى لك يوماً موفقاً ومبيعات مباركة بإذن الله.',
+      );
+    }
+
+    if (q.contains('مساء الخير') || q.contains('مساء النور')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'مساء النور والخيرات! كيف كان يومك في العمل؟ جاهز لمساعدتك في أي وقت.',
+      );
+    }
+
+    if (q.contains('مساء الورد') ||
+        q.contains('صباح الورد') ||
+        q.contains('يسعد صباحك') ||
+        q.contains('يسعد مساك')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'يسعد أوقاتك بكل خير وبركة! جاهز ننجز شغل اليوم سوا؟',
+      );
+    }
+
+    if (q.contains('جمعة مباركة') || q.contains('جمعه مباركه')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'جمعة مباركة علينا وعليك يا رب، تقبل الله منا ومنكم صالح الأعمال.',
+      );
+    }
+
+    if (q.contains('كيف حالك') ||
+        q.contains('كيفك') ||
+        q.contains('اخبارك') ||
+        q.contains('أخبارك') ||
+        q.contains('شلونك')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'الحمد لله بأفضل حال وجاهز لخدمتك على مدار الساعة! أنت كيف حالك؟',
+      );
+    }
+
+    if (q.contains('كيف الشغل') ||
+        q.contains('كيف السوق') ||
+        q.contains('بشر') ||
+        q.contains('وش الجديد') ||
+        q.contains('ايش الجديد')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'الشغل تمام والنظام شغال بأعلى كفاءة! تحب أعرض لك "ملخص اليوم" أو "مقارنة اليوم" عشان تطمئن على الأرقام؟',
+      );
+    }
+
+    if (q.contains('الحمد لله') || q.contains('بخير') || q == 'تمام') {
+      return _BotMessage(
+        isUser: false,
+        text: 'دوم يا رب! الله يديم عليك الصحة والعافية والرزق الحلال.',
+      );
+    }
+
+    if (q.contains('شكرا') ||
+        q.contains('شكراً') ||
+        q.contains('مشكور') ||
+        q.contains('يعطيك العافية') ||
+        q.contains('يسلمو') ||
+        q.contains('تسلم')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'العفو، هذا واجبي! الله يعافيك ويبارك في رزقك. لا تتردد في طلبي بأي وقت.',
+      );
+    }
+
+    if (q.contains('قواك الله') ||
+        q.contains('الله يقويك') ||
+        q.contains('عوافي') ||
+        q.contains('الله يعافيك')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'الله يقويك ويعطيك الصحة والعافية يا غالي! حاضرين لخدمتك في أي لحظة.',
+      );
+    }
+
+    if (q.contains('يا خبير') ||
+        q.contains('يا معلم') ||
+        q.contains('يا بطل') ||
+        q.contains('يا ذيب') ||
+        q.contains('يا نبراس')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'لبيك يا غالي! تحت أمرك، ايش تحب ننجز الآن؟',
+      );
+    }
+
+    if (q.contains('وينك') ||
+        q.contains('فينك') ||
+        q.contains('موجود') ||
+        q.contains('صاحي')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'موجود وصاحي 24 ساعة! لا أنام ولا أتعب، آمرني بس.',
+      );
+    }
+
+    if (q.contains('الله يبارك') ||
+        q.contains('جزاك الله') ||
+        q.contains('بارك الله فيك') ||
+        q.contains('ما قصرت')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'وإياك يا رب! هذا أقل واجب، والله يبارك لك في مالك وحلالك.',
+      );
+    }
+
+    if (q.contains('آسف') || q.contains('اسف') || q.contains('معذرة') || q.contains('المعذرة')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'ولا يهمك أبداً! خذ راحتك، أنا هنا عشان أسهل عليك الشغل.',
+      );
+    }
+
+    if (q.contains('تعبان') || q.contains('مضغوط') || q.contains('زحمة') || q.contains('زحمه')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'الله يقويك ويعطيك العافية! خذ نفس عميق، وخلّ الحسابات والتقارير عليّ.. بس اكتب لي الأمر وأنا أنفذه لك بثانية.',
+      );
+    }
+
+    if (q.contains('طفشان') || q.contains('ملل') || q.contains('زهقان')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'أبشر بتغيير الجو! إيش رأيك نراجع "الأصناف الراكدة" أو "الأكثر مبيعاً" ونطلع بفكرة عرض قوي ينشّط المبيعات اليوم؟',
+      );
+    }
+
+    if (q.contains('نكتة') || q.contains('نكته') || q.contains('ضحكني')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'يقولك فيه محاسب تزوج، كتب في بطاقة الدعوة: "حضوركم يسعدنا.. والهدايا تُسجّل في بند الإيرادات!" 😄\nيلا نرجع للشغل عشان الأرباح تزيد!',
+      );
+    }
+
+    if (q.contains('ادعي') || q.contains('دعاء') || q.contains('رزق') || q.contains('بركة')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'اللهم بارك في رزقنا، وافتح لنا أبواب فضلك، ويسّر لنا كل عسير، وارزقنا من حيث لا نحتسب.',
+      );
+    }
+
+    if (q.contains('مبدع') ||
+        q.contains('بطل') ||
+        q.contains('ممتاز') ||
+        q.contains('رائع') ||
+        q.contains('كفو') ||
+        q.contains('ذكي')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'تسلم يا غالي، هذا من ذوقك! دائماً بالخدمة لرفع مستوى شغلك.',
+      );
+    }
+
+    if (q.contains('من انت') ||
+        q.contains('من أنت') ||
+        q.contains('مين انت') ||
+        q.contains('عرفني بنفسك')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'أنا مساعد نبراس الذكي (Nebras SofT AI Ultra)، أساعدك في إدارة مبيعاتك ومخزونك وتقاريرك اليومية بسرعة وسهولة.',
+      );
+    }
+
+    if (q.contains('المطور') ||
+        q.contains('من صممك') ||
+        q.contains('من برمجك') ||
+        q.contains('الدعم الفني') ||
+        q.contains('نبراس')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'تم تصميم وتطوير نظام Nebras SofT Pos بواسطة المطور نبراس SofT.\n'
+            '📞 للتواصل والدعم الفني (واتساب وتليجرام): 735114406',
+      );
+    }
+
+    if (q.contains('مع السلامة') ||
+        q.contains('مع السلامه') ||
+        q.contains('باي') ||
+        q.contains('وداعا') ||
+        q.contains('تصبح على خير')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'في أمان الله! أتمنى لك وقتاً طيباً، وأنا هنا دائماً متى ما احتجتني.',
+      );
+    }
+
+    if (q.contains('بسم الله') || q.contains('توكلنا على الله') || q.contains('فتحنا')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'بسم الله توكلنا على الله! اللهم افتح لنا أبواب رزقك وبارك لنا في يومنا هذا. جاهز لتسجيل أول فاتورة!',
+      );
+    }
+
+    if (q.contains('قفلنا') || q.contains('خلصنا') || q.contains('انتهينا')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'الله يعطيكم العافية على تعب اليوم! تحب أجهّز لك تقرير "تقفيل اليوم" عشان تحفظه أو ترسله واتساب؟',
+        actionLabel: isCashier ? null : 'تجهيز تقفيل اليوم',
+        onAction: isCashier ? null : () => _handleUserQuery('تقفيل اليوم'),
+      );
+    }
+
+    if (q.contains('نصيحة') || q.contains('نصيحه') || q.contains('فكرة') || q.contains('فكره')) {
+      final tips = [
+        '💡 نصيحة اليوم: راقب "الأصناف الراكدة" واعمل عليها خصم بسيط أو عرض (اشترِ 2 واحصل على خصم) لتحويلها إلى سيولة سريعة.',
+        '💡 نصيحة اليوم: تابع "نواقص المخزون" أولاً بأول حتى لا تخسر عميلاً يبحث عن صنف مطلوب ومربح.',
+        '💡 نصيحة اليوم: استخدم أمر "تذكير [اسم العميل]" لمتابعة الديون بلطف؛ التحصيل المنتظم يحمي رأس مال المحل.',
+        '💡 نصيحة اليوم: فعّل المزامنة السحابية يومياً عند "تقفيل اليوم" لتطمئن أن بياناتك محفوظة ومحدثة على الجوال والكمبيوتر.',
+      ];
+      final tip = tips[DateTime.now().second % tips.length];
+      return _BotMessage(isUser: false, text: tip);
+    }
+
+    if (q.contains('كم الساعة') ||
+        q.contains('كم الساعه') ||
+        q.contains('الوقت') ||
+        q.contains('التاريخ') ||
+        q.contains('تاريخ اليوم')) {
+      final now = DateTime.now();
+      final dateStr =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+      final hour12 = now.hour == 0 ? 12 : (now.hour > 12 ? now.hour - 12 : now.hour);
+      final period = now.hour >= 12 ? 'مساءً' : 'صباحاً';
+      final timeStr = '$hour12:${now.minute.toString().padLeft(2, '0')} $period';
+      return _BotMessage(
+        isUser: false,
+        text: '📅 التاريخ: $dateStr\n⏰ الوقت الآن: $timeStr',
+      );
+    }
+
+    if (q == 'مساعدة' ||
+        q == 'مساعده' ||
+        q.contains('ساعدني') ||
+        q.contains('الاوامر') ||
+        q.contains('الأوامر') ||
+        q.contains('وش تقدر') ||
+        q.contains('ايش تقدر')) {
+      return _BotMessage(
+        isUser: false,
+        text: isCashier
+            ? 'الأوامر المتاحة لك في وضع الكاشير:\n'
+                '• "سعر [اسم المنتج]" أو مسح الباركود بالكاميرا\n'
+                '• "كم [اسم المنتج]" لمعرفة المتوفر بالمخزن\n'
+                '• آلة حاسبة سريعة: اكتب مثلاً 2500 * 4'
+            : 'إليك أبرز ما يمكنني فعله لك:\n'
+                '📊 تقارير: "ملخص اليوم"، "تقفيل اليوم"، "تقرير الشهر"، "تحليل المتجر"، "أفضل العملاء"، "مقارنة اليوم"، "طرق الدفع"\n'
+                '📦 مخزون: "نواقص"، "الأكثر مبيعاً"، "الراكدة"، "رأس المال"، "سعر [منتج]"، "تعديل سعر [منتج] الى [رقم]"، "زود [منتج] [كمية]"\n'
+                '⚡ تنفيذ فوري: "مصروف 500 كهرباء"، "قبض 2000 صيانة"، "تحصيل 5000 من [عميل]"، "تذكير [عميل]"، "كشف [عميل]"، "عميل [اسم] [رقم]"، "منتج [اسم] سعر [رقم] كمية [رقم]"\n'
+                '🧮 حاسبات: "خصم 5000 10%"، "هامش 1000 1500"، أو أي عملية حسابية\n'
+                '☁️ سحابة وطباعة: "مزامنة الآن"، "آخر فاتورة"',
+      );
+    }
+
+    // =========================================================================
+    // آلة حاسبة سريعة والبحث عن المنتجات (متاحة للجميع)
+    // =========================================================================
     final calcResult = _tryQuickCalculate(q);
     if (calcResult != null) {
       return _BotMessage(isUser: false, text: calcResult);
     }
 
-    // 1) البحث عن منتج بالاسم أو الباركود (متاح للكاشير والمدير)
     if (q.startsWith('سعر ') ||
         q.startsWith('كم ') ||
         q.startsWith('بحث ') ||
@@ -360,7 +657,235 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 2) تقفيل اليومية ومشاركتها عبر واتساب / تليجرام
+    // =========================================================================
+    // الأوامر التنفيذية والتحليلية القوية (للمدير فقط)
+    // =========================================================================
+
+    // حاسبة الخصم السريعة (مثال: خصم 5000 10%)
+    final discountMatch = RegExp(r'^خصم\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)%?$').firstMatch(q);
+    if (discountMatch != null) {
+      final price = double.tryParse(discountMatch.group(1) ?? '') ?? 0.0;
+      final pct = double.tryParse(discountMatch.group(2) ?? '') ?? 0.0;
+      final discVal = price * (pct / 100.0);
+      final finalPrice = price - discVal;
+      return _BotMessage(
+        isUser: false,
+        text: 'حسبة الخصم ($pct%):\n'
+            '• المبلغ الأصلي: ${price.toStringAsFixed(2)} $currency\n'
+            '• قيمة الخصم: ${discVal.toStringAsFixed(2)} $currency\n'
+            '• الصافي بعد الخصم: ${finalPrice.toStringAsFixed(2)} $currency',
+      );
+    }
+
+    // حاسبة هامش الربح (مثال: هامش 1000 1500)
+    final marginMatch = RegExp(r'^هامش\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)$').firstMatch(q);
+    if (marginMatch != null) {
+      final cost = double.tryParse(marginMatch.group(1) ?? '') ?? 0.0;
+      final sell = double.tryParse(marginMatch.group(2) ?? '') ?? 0.0;
+      final profit = sell - cost;
+      final pct = cost > 0 ? (profit / cost) * 100.0 : 0.0;
+      return _BotMessage(
+        isUser: false,
+        text: 'تحليل هامش الربح:\n'
+            '• التكلفة: ${cost.toStringAsFixed(1)} $currency | البيع: ${sell.toStringAsFixed(1)} $currency\n'
+            '• صافي الربح للقطعة: ${profit.toStringAsFixed(1)} $currency\n'
+            '• نسبة الربح: ${pct.toStringAsFixed(1)}%',
+      );
+    }
+
+    // تعديل سعر منتج بالأمر المباشر (مثال: تعديل سعر شاحن الى 2000)
+    final editPriceMatch = RegExp(
+      r'^تعديل\s+سعر\s+(.+?)\s+(?:الى|إلى)\s+(\d+(?:\.\d+)?)$',
+    ).firstMatch(query.trim());
+    if (editPriceMatch != null) {
+      final prodQuery = (editPriceMatch.group(1) ?? '').trim().toLowerCase();
+      final newPrice = double.tryParse(editPriceMatch.group(2) ?? '') ?? 0.0;
+      final products = await DatabaseHelper.instance.queryAllProducts();
+      final matched = products
+          .where((p) => (p['name'] ?? '').toString().toLowerCase().contains(prodQuery))
+          .toList();
+      if (matched.isEmpty) {
+        return _BotMessage(isUser: false, text: 'لم أجد منتجاً يطابق "$prodQuery" لتعديل سعره.');
+      }
+      final prod = matched.first;
+      final db = await DatabaseHelper.instance.database;
+      await db.update(
+        'products',
+        {'sale_price': newPrice},
+        where: 'id = ?',
+        whereArgs: [prod['id']],
+      );
+      unawaited(SupabaseSyncService.pushInventorySnapshot());
+      return _BotMessage(
+        isUser: false,
+        text: 'تم تحديث سعر "${prod['name']}" ومزامنته بنجاح!\n'
+            '• السعر الجديد: ${newPrice.toStringAsFixed(1)} $currency',
+      );
+    }
+
+    // تزويد كمية المخزون بالأمر المباشر (مثال: زود شاحن 15)
+    final addStockMatch = RegExp(r'^(?:زود|زيادة|اضف كمية)\s+(.+?)\s+(\d+(?:\.\d+)?)$').firstMatch(query.trim());
+    if (addStockMatch != null) {
+      final prodQuery = (addStockMatch.group(1) ?? '').trim().toLowerCase();
+      final addedQty = double.tryParse(addStockMatch.group(2) ?? '') ?? 0.0;
+      if (addedQty > 0) {
+        final products = await DatabaseHelper.instance.queryAllProducts();
+        final matched = products
+            .where((p) => (p['name'] ?? '').toString().toLowerCase().contains(prodQuery))
+            .toList();
+        if (matched.isEmpty) {
+          return _BotMessage(isUser: false, text: 'لم أجد منتجاً يطابق "$prodQuery".');
+        }
+        final prod = matched.first;
+        final oldQty = (prod['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+        final newQty = oldQty + addedQty;
+        final db = await DatabaseHelper.instance.database;
+        await db.update(
+          'products',
+          {'stock_quantity': newQty},
+          where: 'id = ?',
+          whereArgs: [prod['id']],
+        );
+        unawaited(SupabaseSyncService.pushInventorySnapshot());
+        return _BotMessage(
+          isUser: false,
+          text: 'تم تزويد مخزون "${prod['name']}" بنجاح!\n'
+              '• السابق: ${oldQty.toInt()} | المضاف: +${addedQty.toInt()} | الحالي: ${newQty.toInt()}',
+        );
+      }
+    }
+
+    // إضافة عميل جديد بالأمر (مثال: عميل محمد علي 777123456)
+    final addCustMatch = RegExp(r'^عميل\s+([^\d]+?)(?:\s+(\d{7,15}))?$').firstMatch(query.trim());
+    if (addCustMatch != null) {
+      final custName = (addCustMatch.group(1) ?? '').trim();
+      final custPhone = (addCustMatch.group(2) ?? '').trim();
+      if (custName.length >= 2) {
+        await DatabaseHelper.instance.insertContact({
+          'name': custName,
+          'phone': custPhone,
+          'address': '',
+          'type': 'customer',
+          'balance': 0.0,
+        });
+        unawaited(SupabaseSyncService.pushContactsSnapshot());
+        return _BotMessage(
+          isUser: false,
+          text: 'تمت إضافة العميل ومزامنته بنجاح:\n'
+              '• الاسم: $custName\n'
+              '• الهاتف: ${custPhone.isEmpty ? 'غير مسجل' : custPhone}',
+          actionLabel: 'فتح العملاء',
+          onAction: () => _navigateTo(const ContactsScreen()),
+        );
+      }
+    }
+
+    // كشف حساب عميل مفصل (مثال: كشف محمد)
+    if (q.startsWith('كشف ')) {
+      final custQuery = q.replaceFirst('كشف ', '').trim();
+      final customers = await DatabaseHelper.instance.queryContacts(type: 'customer');
+      final matched = customers
+          .where((c) => (c['name'] ?? '').toString().toLowerCase().contains(custQuery))
+          .toList();
+      if (matched.isEmpty) {
+        return _BotMessage(isUser: false, text: 'لم أجد عميلاً يطابق "$custQuery".');
+      }
+      final c = matched.first;
+      final name = (c['name'] ?? '').toString();
+      final phone = (c['phone'] ?? '-').toString();
+      final bal = (c['balance'] as num?)?.toDouble() ?? 0.0;
+
+      final db = await DatabaseHelper.instance.database;
+      final invs = await db.query(
+        'invoices',
+        where: 'contact_name = ? AND type = ?',
+        whereArgs: [name, 'sale'],
+        orderBy: 'id DESC',
+        limit: 5,
+      );
+
+      final buf = StringBuffer(
+        'كشف حساب العميل: $name\n'
+        '• الهاتف: $phone\n'
+        '• الرصيد الحالي: ${bal.toStringAsFixed(2)} $currency\n',
+      );
+      if (invs.isEmpty) {
+        buf.writeln('• لا توجد فواتير مبيعات مسجلة باسمه.');
+      } else {
+        buf.writeln('\nآخر ${invs.length} فواتير:');
+        for (final inv in invs) {
+          final tot = (inv['total'] as num?)?.toDouble() ?? 0.0;
+          final rem = (inv['remaining'] as num?)?.toDouble() ?? 0.0;
+          buf.writeln('• ${inv['invoice_number']} — الإجمالي: ${tot.toStringAsFixed(1)} | المتبقي: ${rem.toStringAsFixed(1)}');
+        }
+      }
+      return _BotMessage(
+        isUser: false,
+        text: buf.toString().trim(),
+        actionLabel: 'فتح العملاء والموردين',
+        onAction: () => _navigateTo(const ContactsScreen()),
+      );
+    }
+
+    // أفضل 5 عملاء (VIP)
+    if (q.contains('افضل العملاء') || q.contains('أفضل العملاء') || q.contains('كبار العملاء')) {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.rawQuery('''
+        SELECT contact_name, COUNT(*) AS inv_count, COALESCE(SUM(total), 0) AS total_spent
+        FROM invoices
+        WHERE type = 'sale' AND contact_name IS NOT NULL AND contact_name != 'عميل نقدي'
+        GROUP BY contact_name
+        ORDER BY total_spent DESC
+        LIMIT 5
+      ''');
+      if (rows.isEmpty) {
+        return _BotMessage(isUser: false, text: 'لا توجد فواتير مسجلة بأسماء عملاء محددين بعد.');
+      }
+      final buf = StringBuffer('🏆 أفضل 5 عملاء في $storeName:\n');
+      for (int i = 0; i < rows.length; i++) {
+        final r = rows[i];
+        final spent = (r['total_spent'] as num?)?.toDouble() ?? 0.0;
+        buf.writeln('${i + 1}. ${r['contact_name']} — ${r['inv_count']} فاتورة | ${spent.toStringAsFixed(1)} $currency');
+      }
+      return _BotMessage(isUser: false, text: buf.toString().trim());
+    }
+
+    // التحليل الذكي لصحة المتجر
+    if (q.contains('تحليل المتجر') || q.contains('تقييم المحل') || q.contains('صحة المتجر')) {
+      final summary = await DatabaseHelper.instance.getFinancialSummary();
+      final products = await DatabaseHelper.instance.queryAllProducts();
+      final sales = summary['salesTotal'] ?? 0.0;
+      final net = summary['netProfit'] ?? 0.0;
+      final debt = summary['customersDebt'] ?? 0.0;
+      final lowCount = products.where((p) {
+        final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+        final minStock = (p['min_stock'] as num?)?.toDouble() ?? 2.0;
+        return stock <= minStock;
+      }).length;
+
+      final marginPct = sales > 0 ? (net / sales) * 100.0 : 0.0;
+      final lowPct = products.isNotEmpty ? (lowCount / products.length) * 100.0 : 0.0;
+
+      String status = 'ممتاز 🟢';
+      if (lowPct > 25 || (sales > 0 && debt > sales * 0.5)) {
+        status = 'يحتاج انتباه 🟡';
+      }
+      if (net < 0) {
+        status = 'حرج 🔴';
+      }
+
+      return _BotMessage(
+        isUser: false,
+        text: '📈 التحليل الذكي لصحة $storeName:\n'
+            '• التقييم العام: $status\n'
+            '• هامش صافي الربح: ${marginPct.toStringAsFixed(1)}%\n'
+            '• نسبة النواقص بالمخزن: ${lowPct.toStringAsFixed(1)}% ($lowCount من ${products.length} صنف)\n'
+            '• إجمالي ديون العملاء: ${debt.toStringAsFixed(2)} $currency\n\n'
+            'التوصية: ${lowCount > 0 ? 'قم بتوريد الأصناف الناقصة أولاً، ' : 'مخزونك مستقر، '}${debt > 0 ? 'وتابع تحصيل الديون بأمر "تذكير [العميل]".' : 'ولا توجد ديون متأخرة.'}',
+      );
+    }
+
+    // تقفيل اليومية ومشاركتها عبر واتساب / تليجرام
     if (q.contains('تقفيل') || q.contains('اغلاق') || q.contains('إغلاق') || q.contains('تقرير واتساب')) {
       final today = DateTime.now().toIso8601String().split('T').first;
       final summary = await DatabaseHelper.instance.getFinancialSummary(datePrefix: today);
@@ -394,7 +919,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 3) إضافة منتج سريع بالأمر (مثال: منتج شاحن سعر 1500 كمية 10)
+    // إضافة منتج سريع بالأمر (مثال: منتج شاحن سعر 1500 كمية 10)
     final addProdMatch = RegExp(
       r'^منتج\s+(.+?)\s+سعر\s+(\d+(?:\.\d+)?)(?:\s+كمي[ةه]\s+(\d+(?:\.\d+)?))?$',
     ).firstMatch(query.trim());
@@ -430,7 +955,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       }
     }
 
-    // 4) تحصيل دفعة من عميل (سند قبض سريع: تحصيل 5000 من أحمد)
+    // تحصيل دفعة من عميل (سند قبض سريع)
     final collectMatch = RegExp(r'^تحصيل\s+(\d+(?:\.\d+)?)\s+من\s+(.+)$').firstMatch(query.trim());
     if (collectMatch != null) {
       final amount = double.tryParse(collectMatch.group(1) ?? '') ?? 0.0;
@@ -477,7 +1002,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       }
     }
 
-    // 5) تذكير عميل بالدين عبر واتساب (مثال: تذكير أحمد)
+    // تذكير عميل بالدين عبر واتساب
     if (q.startsWith('تذكير ')) {
       final custQuery = q.replaceFirst('تذكير ', '').trim();
       final customers = await DatabaseHelper.instance.queryContacts(type: 'customer');
@@ -511,7 +1036,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 6) الأصناف الراكدة (متوفرة بالمخزن ولم تُبع)
+    // الأصناف الراكدة
     if (q.contains('راكد') || q.contains('لم تبع') || q.contains('لم تباع')) {
       final db = await DatabaseHelper.instance.database;
       final rows = await db.rawQuery('''
@@ -538,7 +1063,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       return _BotMessage(isUser: false, text: buf.toString().trim());
     }
 
-    // 7) تقرير الشهر الحالي
+    // تقرير الشهر الحالي
     if (q.contains('الشهر') || q.contains('شهري')) {
       final now = DateTime.now();
       final monthPrefix = '${now.year}-${now.month.toString().padLeft(2, '0')}';
@@ -557,7 +1082,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 8) تفصيل طرق الدفع (نقدي / محافظ / آجل)
+    // تفصيل طرق الدفع
     if (q.contains('طرق الدفع') || q.contains('محافظ') || q.contains('كاش')) {
       final db = await DatabaseHelper.instance.database;
       final rows = await db.rawQuery('''
@@ -588,7 +1113,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       return _BotMessage(isUser: false, text: buf.toString().trim());
     }
 
-    // 9) تسجيل مصروف سريع (مثال: مصروف 500 كهرباء)
+    // تسجيل مصروف سريع
     final expenseMatch = RegExp(r'^(?:مصروف|صرف)\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$').firstMatch(q);
     if (expenseMatch != null) {
       final amount = double.tryParse(expenseMatch.group(1) ?? '') ?? 0.0;
@@ -611,7 +1136,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       }
     }
 
-    // 10) تسجيل إيراد / قبض سريع (مثال: قبض 2000 صيانة)
+    // تسجيل إيراد / قبض سريع
     final incomeMatch = RegExp(r'^(?:قبض|ايراد|إيراد)\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$').firstMatch(q);
     if (incomeMatch != null) {
       final amount = double.tryParse(incomeMatch.group(1) ?? '') ?? 0.0;
@@ -634,7 +1159,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       }
     }
 
-    // 11) الأكثر مبيعاً (Top 5)
+    // الأكثر مبيعاً (Top 5)
     if (q.contains('اكثر') || q.contains('أكثر') || q.contains('الافضل') || q.contains('الأفضل')) {
       final db = await DatabaseHelper.instance.database;
       final rows = await db.rawQuery('''
@@ -663,7 +1188,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       return _BotMessage(isUser: false, text: buf.toString().trim());
     }
 
-    // 12) مقارنة مبيعات اليوم بالأمس
+    // مقارنة مبيعات اليوم بالأمس
     if (q.contains('مقارن') || q.contains('امس') || q.contains('أمس')) {
       final now = DateTime.now();
       final todayStr = now.toIso8601String().split('T').first;
@@ -686,7 +1211,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 13) تقييم رأس المال والمخزون
+    // تقييم رأس المال والمخزون
     if (q.contains('راس المال') || q.contains('رأس المال') || q.contains('قيمة المخزون')) {
       final summary = await DatabaseHelper.instance.getFinancialSummary();
       final costVal = summary['inventoryCostValue'] ?? 0.0;
@@ -702,7 +1227,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 14) آخر فاتورة مبيعات + طباعة حرارية فورية
+    // آخر فاتورة مبيعات + طباعة حرارية فورية
     if (q.contains('اخر فاتورة') || q.contains('آخر فاتورة') || q.contains('اطبع')) {
       final sales = await DatabaseHelper.instance.queryInvoices(type: 'sale');
       if (sales.isEmpty) {
@@ -723,7 +1248,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 15) المزامنة السحابية الفورية
+    // المزامنة السحابية الفورية
     if (q.contains('مزامن') || q.contains('سحاب') || q.contains('تحديث السيرفر')) {
       final ok = await SupabaseSyncService.syncNow();
       return _BotMessage(
@@ -734,7 +1259,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 16) ملخص اليوم المالي
+    // ملخص اليوم المالي
     if (q.contains('ملخص') || q.contains('اليوم') || q.contains('مبيعات') || q.contains('ارباح') || q.contains('أرباح')) {
       final today = DateTime.now().toIso8601String().split('T').first;
       final summary = await DatabaseHelper.instance.getFinancialSummary(datePrefix: today);
@@ -751,7 +1276,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 17) نواقص المخزون
+    // نواقص المخزون
     if (q.contains('نواقص') || q.contains('ناقص') || q.contains('مخزون') || q.contains('جرد')) {
       final products = await DatabaseHelper.instance.queryAllProducts();
       final lowItems = products.where((p) {
@@ -782,7 +1307,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 18) الديون والعملاء والموردين
+    // الديون والعملاء والموردين
     if (q.contains('ديون') || q.contains('عملاء') || q.contains('موردين') || q.contains('رصيد')) {
       final summary = await DatabaseHelper.instance.getFinancialSummary();
       final custDebt = summary['customersDebt'] ?? 0.0;
@@ -814,7 +1339,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    // 19) اختصارات التنقل وإدارة كلمات المرور
+    // اختصارات التنقل وإدارة كلمات المرور
     if (q.contains('اضف منتج') || q.contains('أضف منتج') || q.contains('منتج جديد')) {
       return _BotMessage(
         isUser: false,
@@ -865,11 +1390,10 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
 
     return _BotMessage(
       isUser: false,
-      text: 'لم أفهم الطلب تماماً. جرّب أحد الأوامر التالية:\n'
-          '• تقفيل اليوم • تقرير الشهر • طرق الدفع\n'
-          '• الأكثر مبيعاً • الراكدة • مقارنة اليوم\n'
-          '• مصروف 500 كهرباء • تحصيل 5000 من أحمد\n'
-          '• تذكير أحمد • منتج شاحن سعر 1500 كمية 10',
+      text: 'لم أفهم الطلب تماماً. اكتب "مساعدة" لعرض جميع الأوامر، أو جرّب:\n'
+          '• تقفيل اليوم • تحليل المتجر • أفضل العملاء\n'
+          '• مصروف 500 كهرباء • تحصيل 5000 من [اسم العميل]\n'
+          '• تعديل سعر [منتج] الى 2000 • زود [منتج] 15',
     );
   }
 
@@ -963,6 +1487,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   children: [
                     _buildQuickChip('تقفيل اليوم', Icons.summarize_outlined),
+                    _buildQuickChip('تحليل المتجر', Icons.analytics_outlined),
+                    _buildQuickChip('أفضل العملاء', Icons.workspace_premium_outlined),
                     _buildQuickChip('تقرير الشهر', Icons.calendar_month_outlined),
                     _buildQuickChip('طرق الدفع', Icons.payments_outlined),
                     _buildQuickChip('الأكثر مبيعاً', Icons.star_outline_rounded),
@@ -1076,7 +1602,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                       decoration: InputDecoration(
                         hintText: isCashier
                             ? 'اكتب: سعر [منتج] أو عملية حسابية...'
-                            : 'مثال: تقفيل اليوم، تحصيل 5000 من أحمد...',
+                            : 'مثال: تقفيل اليوم، تحليل المتجر، مصروف 500...',
                         isDense: true,
                         filled: true,
                         fillColor: const Color(0xFFF3F4F6),
