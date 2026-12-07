@@ -28,14 +28,21 @@ class DbHelper {
 
     return await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await _createBaseTables(db);
         await _createSerialBarcodesTable(db);
+        await _createAccountingTables(db);
+        await _seedDefaultAccountsAndCurrencies(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await _createSerialBarcodesTable(db);
+        }
+        if (oldVersion < 3) {
+          await _createAccountingTables(db);
+          await _seedDefaultAccountsAndCurrencies(db);
+          await _upgradeSalesForMultiCurrency(db);
         }
       },
     );
@@ -62,6 +69,9 @@ class DbHelper {
       CREATE TABLE IF NOT EXISTS sales (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         total REAL NOT NULL DEFAULT 0.0,
+        currency_code TEXT NOT NULL DEFAULT 'YER',
+        exchange_rate REAL NOT NULL DEFAULT 1.0,
+        total_base REAL NOT NULL DEFAULT 0.0,
         created_at TEXT NOT NULL
       )
     ''');
@@ -83,6 +93,229 @@ class DbHelper {
       CREATE INDEX IF NOT EXISTS idx_product_barcodes_product_id
       ON product_barcodes(product_id)
     ''');
+  }
+
+  Future<void> _createAccountingTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS currencies (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        exchange_rate REAL NOT NULL DEFAULT 1.0,
+        is_base INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        account_type TEXT NOT NULL,
+        nature TEXT NOT NULL,
+        parent_id INTEGER,
+        is_postable INTEGER NOT NULL DEFAULT 1,
+        opening_balance REAL NOT NULL DEFAULT 0.0,
+        FOREIGN KEY (parent_id) REFERENCES accounts(id) ON DELETE RESTRICT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS journal_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry_number TEXT NOT NULL UNIQUE,
+        entry_date TEXT NOT NULL,
+        description TEXT,
+        currency_code TEXT NOT NULL DEFAULT 'YER',
+        exchange_rate REAL NOT NULL DEFAULT 1.0,
+        reference_type TEXT,
+        reference_id INTEGER,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS journal_lines (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        journal_entry_id INTEGER NOT NULL,
+        account_id INTEGER NOT NULL,
+        debit REAL NOT NULL DEFAULT 0.0,
+        credit REAL NOT NULL DEFAULT 0.0,
+        base_debit REAL NOT NULL DEFAULT 0.0,
+        base_credit REAL NOT NULL DEFAULT 0.0,
+        note TEXT,
+        FOREIGN KEY (journal_entry_id) REFERENCES journal_entries(id) ON DELETE CASCADE,
+        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_journal_lines_entry_id
+      ON journal_lines(journal_entry_id)
+    ''');
+  }
+
+  Future<void> _upgradeSalesForMultiCurrency(Database db) async {
+    final columns = await db.rawQuery('PRAGMA table_info(sales)');
+    final existingNames = columns
+        .map((col) => (col['name'] ?? '').toString())
+        .toSet();
+
+    if (!existingNames.contains('currency_code')) {
+      await db.execute(
+        "ALTER TABLE sales ADD COLUMN currency_code TEXT NOT NULL DEFAULT 'YER'",
+      );
+    }
+    if (!existingNames.contains('exchange_rate')) {
+      await db.execute(
+        'ALTER TABLE sales ADD COLUMN exchange_rate REAL NOT NULL DEFAULT 1.0',
+      );
+    }
+    if (!existingNames.contains('total_base')) {
+      await db.execute(
+        'ALTER TABLE sales ADD COLUMN total_base REAL NOT NULL DEFAULT 0.0',
+      );
+    }
+
+    await db.execute(
+      'UPDATE sales SET total_base = total WHERE total_base = 0.0',
+    );
+  }
+
+  Future<void> _seedDefaultAccountsAndCurrencies(Database db) async {
+    await db.insert(
+      'currencies',
+      {
+        'code': 'YER',
+        'name': 'ريال يمني',
+        'symbol': 'ر.ي',
+        'exchange_rate': 1.0,
+        'is_base': 1,
+        'is_active': 1,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+
+    final defaultAccounts = >[
+      {
+        'code': '1',
+        'name': 'الأصول',
+        'account_type': 'asset',
+        'nature': 'debit',
+        'parent_id': null,
+        'is_postable': 0,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '11',
+        'name': 'الأصول المتداولة',
+        'account_type': 'asset',
+        'nature': 'debit',
+        'parent_id': null,
+        'is_postable': 0,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '1101',
+        'name': 'الصندوق الرئيسي',
+        'account_type': 'asset',
+        'nature': 'debit',
+        'parent_id': null,
+        'is_postable': 1,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '1102',
+        'name': 'المخزون',
+        'account_type': 'asset',
+        'nature': 'debit',
+        'parent_id': null,
+        'is_postable': 1,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '1103',
+        'name': 'العملاء',
+        'account_type': 'asset',
+        'nature': 'debit',
+        'parent_id': null,
+        'is_postable': 1,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '2',
+        'name': 'الخصوم',
+        'account_type': 'liability',
+        'nature': 'credit',
+        'parent_id': null,
+        'is_postable': 0,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '2101',
+        'name': 'الموردون',
+        'account_type': 'liability',
+        'nature': 'credit',
+        'parent_id': null,
+        'is_postable': 1,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '3',
+        'name': 'حقوق الملكية',
+        'account_type': 'equity',
+        'nature': 'credit',
+        'parent_id': null,
+        'is_postable': 0,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '4',
+        'name': 'الإيرادات',
+        'account_type': 'revenue',
+        'nature': 'credit',
+        'parent_id': null,
+        'is_postable': 0,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '4101',
+        'name': 'إيرادات المبيعات',
+        'account_type': 'revenue',
+        'nature': 'credit',
+        'parent_id': null,
+        'is_postable': 1,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '5',
+        'name': 'المصروفات',
+        'account_type': 'expense',
+        'nature': 'debit',
+        'parent_id': null,
+        'is_postable': 0,
+        'opening_balance': 0.0,
+      },
+      {
+        'code': '5101',
+        'name': 'تكلفة البضاعة المباعة',
+        'account_type': 'expense',
+        'nature': 'debit',
+        'parent_id': null,
+        'is_postable': 1,
+        'opening_balance': 0.0,
+      },
+    ];
+
+    for (final acc in defaultAccounts) {
+      await db.insert(
+        'accounts',
+        acc,
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
   }
 
   /// إحصائية المتبقي غير المباع من الكرتون التسلسلي
@@ -120,7 +353,9 @@ class DbHelper {
       LIMIT 1
     ''', [code]);
 
-    if (rows.isNotEmpty) return rows.first;
+    if (rows.isNotEmpty) {
+      return Map<String, dynamic>.from(rows.first);
+    }
 
     final direct = await db.query(
       'products',
@@ -143,11 +378,19 @@ class DbHelper {
   Future<void> completeSale({
     required double total,
     required List> cartItems,
+    String currencyCode = 'YER',
+    double exchangeRate = 1.0,
   }) async {
     final db = await database;
+    final safeRate = exchangeRate <= 0 ? 1.0 : exchangeRate;
+    final totalBase = total * safeRate;
+
     await db.transaction((txn) async {
       await txn.insert('sales', {
         'total': total,
+        'currency_code': currencyCode.toUpperCase(),
+        'exchange_rate': safeRate,
+        'total_base': totalBase,
         'created_at': DateTime.now().toIso8601String(),
       });
 
