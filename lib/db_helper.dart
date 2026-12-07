@@ -5,6 +5,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'core/accounting/services/accounting_service.dart';
+
 class DbHelper {
   DbHelper._();
   static final DbHelper instance = DbHelper._();
@@ -28,12 +30,13 @@ class DbHelper {
 
     return await openDatabase(
       dbPath,
-      version: 3,
+      version: 4,
       onCreate: (db, version) async {
         await _createBaseTables(db);
         await _createSerialBarcodesTable(db);
         await _createAccountingTables(db);
         await _seedDefaultAccountsAndCurrencies(db);
+        await _createInventoryAndUnitsTables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -43,6 +46,9 @@ class DbHelper {
           await _createAccountingTables(db);
           await _seedDefaultAccountsAndCurrencies(db);
           await _upgradeSalesForMultiCurrency(db);
+        }
+        if (oldVersion < 4) {
+          await _createInventoryAndUnitsTables(db);
         }
       },
     );
@@ -318,6 +324,70 @@ class DbHelper {
     }
   }
 
+  Future<void> _createInventoryAndUnitsTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS warehouses (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        location TEXT,
+        is_default INTEGER NOT NULL DEFAULT 0,
+        is_active INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS product_units (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        product_id INTEGER NOT NULL,
+        unit_name TEXT NOT NULL,
+        barcode TEXT UNIQUE,
+        conversion_factor REAL NOT NULL DEFAULT 1.0,
+        sale_price REAL NOT NULL DEFAULT 0.0,
+        sale_price_2 REAL NOT NULL DEFAULT 0.0,
+        sale_price_3 REAL NOT NULL DEFAULT 0.0,
+        cost_price REAL NOT NULL DEFAULT 0.0,
+        is_base_unit INTEGER NOT NULL DEFAULT 0,
+        is_default_sale_unit INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS warehouse_stock (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        warehouse_id INTEGER NOT NULL,
+        product_id INTEGER NOT NULL,
+        quantity_base REAL NOT NULL DEFAULT 0.0,
+        UNIQUE(warehouse_id, product_id),
+        FOREIGN KEY (warehouse_id) REFERENCES warehouses(id) ON DELETE CASCADE,
+        FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_product_units_product_id
+      ON product_units(product_id)
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_product_units_barcode
+      ON product_units(barcode)
+    ''');
+
+    await db.insert(
+      'warehouses',
+      {
+        'code': 'WH-01',
+        'name': 'المخزن الرئيسي',
+        'location': 'الفرع الرئيسي',
+        'is_default': 1,
+        'is_active': 1,
+      },
+      conflictAlgorithm: ConflictAlgorithm.ignore,
+    );
+  }
+
   /// إحصائية المتبقي غير المباع من الكرتون التسلسلي
   Future> getSerialPackStats(int productId) async {
     final db = await database;
@@ -374,19 +444,21 @@ class DbHelper {
     return null;
   }
 
-  /// اعتماد الفاتورة وتعليم الباركودات التسلسلية كمباعة ومزامنة المخزون
-  Future<void> completeSale({
+  /// اعتماد الفاتورة وتحديث المخزون وتوليد القيد المحاسبي الآلي
+  Future<int> completeSale({
     required double total,
     required List> cartItems,
     String currencyCode = 'YER',
     double exchangeRate = 1.0,
+    bool isCreditSale = false,
+    int? customerAccountId,
   }) async {
     final db = await database;
     final safeRate = exchangeRate <= 0 ? 1.0 : exchangeRate;
     final totalBase = total * safeRate;
 
-    await db.transaction((txn) async {
-      await txn.insert('sales', {
+    return await db.transaction((txn) async {
+      final saleId = await txn.insert('sales', {
         'total': total,
         'currency_code': currencyCode.toUpperCase(),
         'exchange_rate': safeRate,
@@ -395,12 +467,34 @@ class DbHelper {
       });
 
       final serialAffectedProductIds = <int>{};
+      double totalCost = 0.0;
 
       for (final item in cartItems) {
         final int productId = item['product_id'] as int;
         final bool isSerial = item['is_serial'] == true;
         final String code = (item['barcode'] ?? '').toString();
-        final int qty = (item['qty'] ?? 1) as int;
+        final double qty = ((item['qty'] ?? 1) as num).toDouble();
+        final double factor = ((item['conversion_factor'] ?? 1.0) as num)
+            .toDouble();
+        final double safeFactor = factor <= 0 ? 1.0 : factor;
+        final double baseQtyToDeduct = qty * safeFactor;
+
+        double itemUnitCost = ((item['cost_price'] ?? 0.0) as num).toDouble();
+        if (itemUnitCost == 0.0) {
+          final prodRows = await txn.query(
+            'products',
+            columns: ['cost_price'],
+            where: 'id = ?',
+            whereArgs: [productId],
+            limit: 1,
+          );
+          if (prodRows.isNotEmpty) {
+            itemUnitCost =
+                ((prodRows.first['cost_price'] ?? 0.0) as num).toDouble() *
+                    safeFactor;
+          }
+        }
+        totalCost += qty * itemUnitCost;
 
         if (isSerial && code.isNotEmpty) {
           await txn.update(
@@ -412,8 +506,8 @@ class DbHelper {
           serialAffectedProductIds.add(productId);
         } else {
           await txn.rawUpdate(
-            'UPDATE products SET quantity = MAX(0, quantity - ?) WHERE id = ?',
-            [qty, productId],
+            'UPDATE products SET quantity = CAST(MAX(0.0, quantity - ?) AS INTEGER) WHERE id = ?',
+            [baseQtyToDeduct, productId],
           );
         }
       }
@@ -432,6 +526,19 @@ class DbHelper {
           whereArgs: [pid],
         );
       }
+
+      await AccountingService.instance.recordSaleJournalEntry(
+        txn,
+        saleId: saleId,
+        total: total,
+        totalCost: totalCost,
+        currencyCode: currencyCode,
+        exchangeRate: safeRate,
+        isCreditSale: isCreditSale,
+        customerAccountId: customerAccountId,
+      );
+
+      return saleId;
     });
   }
 }
