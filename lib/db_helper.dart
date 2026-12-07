@@ -30,7 +30,7 @@ class DbHelper {
 
     return await openDatabase(
       dbPath,
-      version: 5,
+      version: 6,
       onCreate: (db, version) async {
         await _createBaseTables(db);
         await _createSerialBarcodesTable(db);
@@ -39,6 +39,7 @@ class DbHelper {
         await _createInventoryAndUnitsTables(db);
         await _createVouchersTable(db);
         await _createHeldSalesTable(db);
+        await _createAuditAndSyncTables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -55,6 +56,9 @@ class DbHelper {
         if (oldVersion < 5) {
           await _createVouchersTable(db);
           await _createHeldSalesTable(db);
+        }
+        if (oldVersion < 6) {
+          await _createAuditAndSyncTables(db);
         }
       },
     );
@@ -433,6 +437,40 @@ class DbHelper {
         items_json TEXT NOT NULL,
         created_at TEXT NOT NULL
       )
+    ''');
+  }
+
+  Future<void> _createAuditAndSyncTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT,
+        actor_role TEXT,
+        details_json TEXT,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS sync_queue (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT,
+        operation TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        retry_count INTEGER NOT NULL DEFAULT 0,
+        error_message TEXT,
+        created_at TEXT NOT NULL,
+        synced_at TEXT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_sync_queue_status
+      ON sync_queue(status, id)
     ''');
   }
 
