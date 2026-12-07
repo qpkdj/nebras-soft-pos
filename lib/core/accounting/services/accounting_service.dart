@@ -64,7 +64,10 @@ class AccountingService {
   }
 
   /// توليد رقم قيد تسلسلي تلقائي مثل JV-20261207-0001
-  Future<String> generateEntryNumber(DatabaseExecutor exec, {String prefix = 'JV'}) async {
+  Future<String> generateEntryNumber(
+    DatabaseExecutor exec, {
+    String prefix = 'JV',
+  }) async {
     final now = DateTime.now();
     final y = now.year.toString().padLeft(4, '0');
     final m = now.month.toString().padLeft(2, '0');
@@ -104,7 +107,9 @@ class AccountingService {
         throw ArgumentError('قيم المدين والدائن لا يمكن أن تكون سالبة');
       }
       if (line.debit > 0 && line.credit > 0) {
-        throw ArgumentError('لا يمكن أن يكون السطر مديناً ودائناً في نفس الوقت');
+        throw ArgumentError(
+          'لا يمكن أن يكون السطر مديناً ودائناً في نفس الوقت',
+        );
       }
       if (line.debit == 0 && line.credit == 0) {
         throw ArgumentError('يجب إدخال قيمة في المدين أو الدائن لكل سطر');
@@ -113,7 +118,6 @@ class AccountingService {
       totalCredit += line.credit;
     }
 
-    // التحقق من التوازن المحاسبي مع هامش تقريب عشري بسيط
     if ((totalDebit - totalCredit).abs() > 0.005) {
       throw StateError(
         'القيد المحاسبي غير متوازن: المدين ($totalDebit) لا يساوي الدائن ($totalCredit)',
@@ -163,9 +167,9 @@ class AccountingService {
   }) async {
     if (total <= 0) return;
 
-    final debitAccountCode = isCreditSale ? '1103' : '1101'; // العملاء أو الصندوق الرئيسي
-    final resolvedDebitAccountId = customerAccountId ??
-        await _getAccountIdByCode(exec, debitAccountCode);
+    final debitAccountCode = isCreditSale ? '1103' : '1101';
+    final resolvedDebitAccountId =
+        customerAccountId ?? await _getAccountIdByCode(exec, debitAccountCode);
     final salesRevenueAccountId = await _getAccountIdByCode(exec, '4101');
 
     final lines = <JournalLineModel>[
@@ -193,8 +197,8 @@ class AccountingService {
     );
 
     if (totalCost > 0) {
-      final cogsAccountId = await _getAccountIdByCode(exec, '5101'); // تكلفة البضاعة المباعة
-      final inventoryAccountId = await _getAccountIdByCode(exec, '1102'); // المخزون
+      final cogsAccountId = await _getAccountIdByCode(exec, '5101');
+      final inventoryAccountId = await _getAccountIdByCode(exec, '1102');
 
       await postJournalEntry(
         exec,
@@ -229,7 +233,9 @@ class AccountingService {
       limit: 1,
     );
     if (rows.isEmpty || rows.first['id'] == null) {
-      throw StateError('الحساب المحاسبي برمز ($code) غير موجود في شجرة الحسابات');
+      throw StateError(
+        'الحساب المحاسبي برمز ($code) غير موجود في شجرة الحسابات',
+      );
     }
     return rows.first['id'] as int;
   }
