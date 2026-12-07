@@ -38,6 +38,7 @@ class DbHelper {
         await _seedDefaultAccountsAndCurrencies(db);
         await _createInventoryAndUnitsTables(db);
         await _createVouchersTable(db);
+        await _createHeldSalesTable(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -53,6 +54,7 @@ class DbHelper {
         }
         if (oldVersion < 5) {
           await _createVouchersTable(db);
+          await _createHeldSalesTable(db);
         }
       },
     );
@@ -417,6 +419,20 @@ class DbHelper {
     await db.execute('''
       CREATE INDEX IF NOT EXISTS idx_vouchers_date_type
       ON vouchers(voucher_date, voucher_type)
+    ''');
+  }
+
+  Future<void> _createHeldSalesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS held_sales (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        customer_name TEXT,
+        note TEXT,
+        currency_code TEXT NOT NULL DEFAULT 'YER',
+        total REAL NOT NULL DEFAULT 0.0,
+        items_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
     ''');
   }
 
