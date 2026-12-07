@@ -30,13 +30,14 @@ class DbHelper {
 
     return await openDatabase(
       dbPath,
-      version: 4,
+      version: 5,
       onCreate: (db, version) async {
         await _createBaseTables(db);
         await _createSerialBarcodesTable(db);
         await _createAccountingTables(db);
         await _seedDefaultAccountsAndCurrencies(db);
         await _createInventoryAndUnitsTables(db);
+        await _createVouchersTable(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -49,6 +50,9 @@ class DbHelper {
         }
         if (oldVersion < 4) {
           await _createInventoryAndUnitsTables(db);
+        }
+        if (oldVersion < 5) {
+          await _createVouchersTable(db);
         }
       },
     );
@@ -386,6 +390,34 @@ class DbHelper {
       },
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
+  }
+
+  Future<void> _createVouchersTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS vouchers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        voucher_number TEXT NOT NULL UNIQUE,
+        voucher_type TEXT NOT NULL,
+        voucher_date TEXT NOT NULL,
+        cash_bank_account_id INTEGER NOT NULL,
+        counter_account_id INTEGER NOT NULL,
+        amount REAL NOT NULL DEFAULT 0.0,
+        currency_code TEXT NOT NULL DEFAULT 'YER',
+        exchange_rate REAL NOT NULL DEFAULT 1.0,
+        amount_base REAL NOT NULL DEFAULT 0.0,
+        payment_method TEXT DEFAULT 'cash',
+        reference_no TEXT,
+        notes TEXT,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (cash_bank_account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+        FOREIGN KEY (counter_account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_vouchers_date_type
+      ON vouchers(voucher_date, voucher_type)
+    ''');
   }
 
   /// إحصائية المتبقي غير المباع من الكرتون التسلسلي
