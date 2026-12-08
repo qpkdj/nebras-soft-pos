@@ -478,7 +478,6 @@ class DbHelper {
     ''');
   }
 
-  /// إحصائية المتبقي غير المباع من الكرتون التسلسلي
   Future> getSerialPackStats(int productId) async {
     final db = await database;
     final rows = await db.rawQuery('''
@@ -498,7 +497,6 @@ class DbHelper {
     };
   }
 
-  /// البحث عن منتج بأي باركود (تسلسلي أو موحّد)
   Future?> findProductByAnyBarcode(String rawCode) async {
     final code = rawCode.trim();
     if (code.isEmpty) return null;
@@ -534,7 +532,6 @@ class DbHelper {
     return null;
   }
 
-  /// اعتماد الفاتورة وتحديث المخزون وتوليد القيد المحاسبي الآلي
   Future<int> completeSale({
     required double total,
     required List> cartItems,
