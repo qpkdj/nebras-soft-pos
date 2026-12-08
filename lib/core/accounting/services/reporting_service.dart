@@ -1,7 +1,3 @@
-// =============================================================================
-// ملف lib/core/accounting/services/reporting_service.dart
-// =============================================================================
-
 import 'package:sqflite/sqflite.dart';
 
 import '../../../db_helper.dart';
@@ -12,7 +8,6 @@ class ReportingService {
 
   Future<Database> get _db => DbHelper.instance.database;
 
-  /// كشف حساب مع رصيد تراكمي بالعملة الأساسية
   Future<List>> getAccountStatement({
     required int accountId,
     String? fromDateIso,
@@ -72,7 +67,6 @@ class ReportingService {
     return statement;
   }
 
-  /// ميزان المراجعة لجميع الحسابات
   Future<List>> getTrialBalance() async {
     final db = await _db;
     final rows = await db.rawQuery('''
@@ -102,7 +96,6 @@ class ReportingService {
     }).toList();
   }
 
-  /// ملخص الأرباح والخسائر (الإيرادات مقابل المصروفات والتكاليف)
   Future> getProfitAndLossSummary({
     String? fromDateIso,
     String? toDateIso,
