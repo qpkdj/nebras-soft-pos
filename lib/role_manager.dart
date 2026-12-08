@@ -1,45 +1,54 @@
 import 'package:flutter/material.dart';
+
 import 'main.dart';
 
 class RoleManager {
-  /// true = وضع الكاشير (العامل - صلاحيات مبيعات فقط)
-  /// false = وضع المدير (صاحب المحل - تحكم كامل)
+  RoleManager._();
+
   static final ValueNotifier<bool> isCashierMode = ValueNotifier<bool>(false);
+  static const String _defaultAdminPin = '1234';
 
-  static const String _defaultPin = '1234';
-
-  /// تحميل حالة الوضع المحفوظة عند تشغيل النظام
   static Future<void> loadRoleState() async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final locked = (settings['is_cashier_mode'] ?? '0').trim() == '1';
-    isCashierMode.value = locked;
+    try {
+      final settings = await DatabaseHelper.instance.getSettingsMap();
+      final mode = (settings['cashier_mode'] ?? '0').trim();
+      final role = (settings['active_role'] ?? 'admin').trim();
+      isCashierMode.value = mode == '1' || role == 'cashier';
+    } catch (_) {
+      isCashierMode.value = false;
+    }
   }
 
-  /// تفعيل وضع الكاشير (قفل النظام بضغطة زر قبل تسليم الجهاز للعامل)
   static Future<void> enableCashierMode() async {
-    await DatabaseHelper.instance.saveSetting('is_cashier_mode', '1');
     isCashierMode.value = true;
+    await DatabaseHelper.instance.saveSetting('cashier_mode', '1');
+    await DatabaseHelper.instance.saveSetting('active_role', 'cashier');
   }
 
-  /// جلب الرقم السري الحالي للمدير
-  static Future<String> _getManagerPin() async {
+  static Future<void> disableCashierMode() async {
+    isCashierMode.value = false;
+    await DatabaseHelper.instance.saveSetting('cashier_mode', '0');
+    await DatabaseHelper.instance.saveSetting('active_role', 'admin');
+  }
+
+  static Future<String> getAdminPin() async {
     final settings = await DatabaseHelper.instance.getSettingsMap();
-    final saved = (settings['manager_pin'] ?? '').trim();
-    return saved.isEmpty ? _defaultPin : saved;
+    final savedPin = (settings['manager_pin'] ?? '').trim();
+    return savedPin.isEmpty ? _defaultAdminPin : savedPin;
   }
 
-  /// التحقق من الرقم السري للمدير (لإلغاء القفل أو السماح بخصم/تعديل)
   static Future<bool> verifyManagerPin(
     BuildContext context, {
-    String title = 'دخول المدير (الرقم السري)',
-    bool unlockFullSystem = false,
+    String title = 'إدخال الرقم السري للمدير',
   }) async {
     final pinCtrl = TextEditingController();
-    final savedPin = await _getManagerPin();
+    final expectedPin = await getAdminPin();
+    bool verified = false;
+    String? errorText;
+
     if (!context.mounted) return false;
 
-    String? errorMsg;
-    final verified = await showDialog<bool>(
+    await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => Directionality(
@@ -47,54 +56,41 @@ class RoleManager {
           child: AlertDialog(
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.white,
-            title: Row(
-              children: [
-                const Icon(Icons.lock_outline_rounded, color: Color(0xFF1545B5)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                ),
-              ],
+            title: Text(
+              title,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
             ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: pinCtrl,
-                  autofocus: true,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  onSubmitted: (_) {
-                    if (pinCtrl.text.trim() == savedPin) {
-                      Navigator.of(ctx).pop(true);
-                    } else {
-                      setDialogState(() => errorMsg = 'الرقم السري غير صحيح');
-                    }
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'أدخل الرقم السري للمدير',
-                    hintText: 'الافتراضي: 1234',
-                    errorText: errorMsg,
-                    isDense: true,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              ],
+            content: TextField(
+              controller: pinCtrl,
+              autofocus: true,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: 'الرقم السري (PIN)',
+                errorText: errorText,
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) {
+                if (pinCtrl.text.trim() == expectedPin) {
+                  verified = true;
+                  Navigator.of(ctx).pop();
+                } else {
+                  setDialogState(() => errorText = 'الرقم السري غير صحيح');
+                }
+              },
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
+                onPressed: () => Navigator.of(ctx).pop(),
                 child: const Text('إلغاء'),
               ),
               FilledButton(
                 onPressed: () {
-                  if (pinCtrl.text.trim() == savedPin) {
-                    Navigator.of(ctx).pop(true);
+                  if (pinCtrl.text.trim() == expectedPin) {
+                    verified = true;
+                    Navigator.of(ctx).pop();
                   } else {
-                    setDialogState(() => errorMsg = 'الرقم السري غير صحيح');
+                    setDialogState(() => errorText = 'الرقم السري غير صحيح');
                   }
                 },
                 child: const Text('تأكيد'),
@@ -105,24 +101,17 @@ class RoleManager {
       ),
     );
 
-    if (verified == true) {
-      if (unlockFullSystem) {
-        await DatabaseHelper.instance.saveSetting('is_cashier_mode', '0');
-        isCashierMode.value = false;
-      }
-      return true;
-    }
-    return false;
+    return verified;
   }
 
-  /// نافذة تغيير الرقم السري للمدير من الإعدادات
   static Future<void> openChangePinDialog(BuildContext context) async {
-    final oldCtrl = TextEditingController();
-    final newCtrl = TextEditingController();
-    final savedPin = await _getManagerPin();
+    final currentPinCtrl = TextEditingController();
+    final newPinCtrl = TextEditingController();
+    final expectedPin = await getAdminPin();
+    String? errorText;
+
     if (!context.mounted) return;
 
-    String? errorMsg;
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -132,30 +121,30 @@ class RoleManager {
             backgroundColor: Colors.white,
             surfaceTintColor: Colors.white,
             title: const Text(
-              'تغيير الرقم السري للمدير (PIN)',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+              'تغيير الرقم السري للمدير',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16.5),
             ),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(
-                  controller: oldCtrl,
+                  controller: currentPinCtrl,
                   obscureText: true,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                    labelText: 'الرقم السري الحالي (الافتراضي 1234)',
+                    labelText: 'الرقم السري الحالي',
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
-                  controller: newCtrl,
+                  controller: newPinCtrl,
                   obscureText: true,
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
-                    labelText: 'الرقم السري الجديد (4 أرقام على الأقل)',
-                    errorText: errorMsg,
+                    labelText: 'الرقم السري الجديد (4 أرقام أو أكثر)',
+                    errorText: errorText,
                     isDense: true,
                     border: const OutlineInputBorder(),
                   ),
@@ -169,16 +158,18 @@ class RoleManager {
               ),
               FilledButton(
                 onPressed: () async {
-                  if (oldCtrl.text.trim() != savedPin) {
-                    setDialogState(() => errorMsg = 'الرقم السري الحالي غير صحيح');
+                  if (currentPinCtrl.text.trim() != expectedPin) {
+                    setDialogState(() => errorText = 'الرقم السري الحالي غير صحيح');
                     return;
                   }
-                  final nextPin = newCtrl.text.trim();
-                  if (nextPin.length < 4) {
-                    setDialogState(() => errorMsg = 'أدخل 4 أرقام على الأقل');
+                  if (newPinCtrl.text.trim().length < 4) {
+                    setDialogState(() => errorText = 'أدخل 4 أرقام على الأقل');
                     return;
                   }
-                  await DatabaseHelper.instance.saveSetting('manager_pin', nextPin);
+                  await DatabaseHelper.instance.saveSetting(
+                    'manager_pin',
+                    newPinCtrl.text.trim(),
+                  );
                   if (ctx.mounted) Navigator.of(ctx).pop();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
@@ -186,7 +177,7 @@ class RoleManager {
                     );
                   }
                 },
-                child: const Text('حفظ الرقم الجديد'),
+                child: const Text('حفظ'),
               ),
             ],
           ),
