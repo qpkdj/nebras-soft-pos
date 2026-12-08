@@ -20,17 +20,8 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Verify checked-out commit and files
-        shell: pwsh
-        run: |
-          Write-Host "=== Branch ==="
-          git rev-parse --abbrev-ref HEAD
-          Write-Host "=== Last 3 Commits ==="
-          git log -n 3 --oneline
-          Write-Host "=== Check reporting_service.dart ==="
-          Select-String -Path "lib/core/accounting/services/reporting_service.dart" -Pattern "getAccountStatement" -Context 0,4
-          Write-Host "=== Check db_helper.dart ==="
-          Select-String -Path "lib/db_helper.dart" -Pattern "completeSale" -Context 0,8
+      - name: Ensure Windows desktop support exists
+        run: flutter create --platforms=windows .
 
       - name: Install dependencies
         run: flutter pub get
