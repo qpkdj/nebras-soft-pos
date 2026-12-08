@@ -5563,7 +5563,7 @@ class _CashboxScreenState extends State<CashboxScreen> {
   }
 }
 // =============================================================================
-// ملف lib/main.dart — الجزء (10 من 10) — القسم (1 من 4): التقارير والأرباح
+// ملف lib/main.dart — الجزء (10 من 10) والأخير: التقارير، المحافظ، الإعدادات، التفعيل والدخول
 // =============================================================================
 
 class ReportsScreen extends StatefulWidget {
@@ -5666,9 +5666,6 @@ class _ReportsScreenState extends State<ReportsScreen> {
     );
   }
 }
-// =============================================================================
-// ملف lib/main.dart — الجزء (10 من 10) — القسم (2 من 4): المحافظ QR وبداية الإعدادات
-// =============================================================================
 
 class WalletConfigHelper {
   static const List<String> supportedWallets = [
@@ -5806,9 +5803,6 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
       const SnackBar(content: Text('تم حفظ الإعدادات بنجاح')),
     );
   }
- // =============================================================================
-// ملف lib/main.dart — الجزء (10 من 10) — القسم (3 من 4): النسخ الاحتياطي وبوابة التفعيل
-// =============================================================================
 
   Future<void> _saveSyncKeyAndSyncNow() async {
     await DatabaseHelper.instance.saveSetting(
@@ -6409,10 +6403,7 @@ class _AppStartupGateScreenState extends State<AppStartupGateScreen> {
       ),
     );
   }
-} 
-// =============================================================================
-// ملف lib/main.dart — الجزء (10 من 10) — القسم (4 من 4): التفعيل وشاشة الدخول
-// =============================================================================
+}
 
 class _CountryDialItem {
   final String flag;
