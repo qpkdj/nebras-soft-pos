@@ -1,7 +1,3 @@
-// =============================================================================
-// ملف lib/db_helper.dart — قاعدة بيانات SQLite والمحاسبة والباركود التسلسلي
-// =============================================================================
-
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -28,7 +24,6 @@ class DbHelper {
       databaseFactory = databaseFactoryFfi;
     }
 
-    // حفظ قاعدة البيانات في مجلد بيانات التطبيق لحمايتها عند التحديث
     final docsDir = await getApplicationSupportDirectory();
     final dbPath = p.join(docsDir.path, 'nebras_soft_pos.db');
 
