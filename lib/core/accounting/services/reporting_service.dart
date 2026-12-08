@@ -1,3 +1,7 @@
+// =============================================================================
+// ملف lib/core/accounting/services/reporting_service.dart
+// =============================================================================
+
 import 'package:sqflite/sqflite.dart';
 
 import '../../../db_helper.dart';
