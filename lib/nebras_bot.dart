@@ -6,6 +6,8 @@ import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
 import 'package:url_launcher/url_launcher.dart';
 
+import 'core/accounting/services/reporting_service.dart';
+import 'core/navigation/erp_routes.dart';
 import 'main.dart';
 import 'role_manager.dart';
 import 'role_password_service.dart';
@@ -137,6 +139,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
             ? 'أهلاً بك في وضع الكاشير!\n• اسألني عن أي منتج: "سعر شاحن"\n• امسح الباركود بزر الكاميرا لمعرفة السعر والمخزون\n• أو احسب أي رقم مباشرة مثل: 1500 * 3'
             : 'أهلاً بك في مساعد نبراس الذكي Ultra!\nأوامر سريعة يمكنك تجربتها الآن:\n'
                 '• "تقفيل اليوم" • "تحليل المتجر" • "أفضل العملاء"\n'
+                '• "ميزان المراجعة" • "الأرباح والخسائر" • "السندات"\n'
                 '• "تقرير الشهر" • "طرق الدفع" • "الراكدة"\n'
                 '• "مصروف 500 كهرباء" • "قبض 2000 صيانة"\n'
                 '• "تحصيل 5000 من [اسم العميل]" • "تذكير [اسم العميل]"\n'
@@ -221,6 +224,14 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     );
   }
 
+  void _openErpAction(Future<void> Function(BuildContext) action) {
+    final navContext = widget.navigatorKey.currentContext;
+    Navigator.of(context).pop();
+    if (navContext != null) {
+      unawaited(action(navContext));
+    }
+  }
+
   Future<void> _handleUserQuery(String rawText) async {
     final text = rawText.trim();
     if (text.isEmpty || _processing) return;
@@ -249,7 +260,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         .replaceAll('÷', '/')
         .replaceAll(' ', '')
         .trim();
-    final match = RegExp(r'^(\d+(?:\.\d+)?)([+\-*/])(\d+(?:\.\d+)?)$').firstMatch(cleaned);
+    final match =
+        RegExp(r'^(\d+(?:\.\d+)?)([+\-*/])(\d+(?:\.\d+)?)$').firstMatch(cleaned);
     if (match == null) return null;
 
     final a = double.tryParse(match.group(1) ?? '');
@@ -275,7 +287,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       default:
         return null;
     }
-    final formatted = res == res.roundToDouble() ? res.toInt().toString() : res.toStringAsFixed(2);
+    final formatted =
+        res == res.roundToDouble() ? res.toInt().toString() : res.toStringAsFixed(2);
     return 'النتيجة: $a $op $b = $formatted';
   }
 
@@ -292,7 +305,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     if (q.contains('السلام عليكم') || q == 'سلام' || q.startsWith('سلام ')) {
       return _BotMessage(
         isUser: false,
-        text: 'وعليكم السلام ورحمة الله وبركاته! أهلاً بك في $storeName، كيف أقدر أخدمك اليوم؟',
+        text:
+            'وعليكم السلام ورحمة الله وبركاته! أهلاً بك في $storeName، كيف أقدر أخدمك اليوم؟',
       );
     }
 
@@ -371,7 +385,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         q.contains('ايش الجديد')) {
       return _BotMessage(
         isUser: false,
-        text: 'الشغل تمام والنظام شغال بأعلى كفاءة! تحب أعرض لك "ملخص اليوم" أو "مقارنة اليوم" عشان تطمئن على الأرقام؟',
+        text:
+            'الشغل تمام والنظام شغال بأعلى كفاءة! تحب أعرض لك "ملخص اليوم" أو "مقارنة اليوم" عشان تطمئن على الأرقام؟',
       );
     }
 
@@ -390,7 +405,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         q.contains('تسلم')) {
       return _BotMessage(
         isUser: false,
-        text: 'العفو، هذا واجبي! الله يعافيك ويبارك في رزقك. لا تتردد في طلبي بأي وقت.',
+        text:
+            'العفو، هذا واجبي! الله يعافيك ويبارك في رزقك. لا تتردد في طلبي بأي وقت.',
       );
     }
 
@@ -435,38 +451,51 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    if (q.contains('آسف') || q.contains('اسف') || q.contains('معذرة') || q.contains('المعذرة')) {
+    if (q.contains('آسف') ||
+        q.contains('اسف') ||
+        q.contains('معذرة') ||
+        q.contains('المعذرة')) {
       return _BotMessage(
         isUser: false,
         text: 'ولا يهمك أبداً! خذ راحتك، أنا هنا عشان أسهل عليك الشغل.',
       );
     }
 
-    if (q.contains('تعبان') || q.contains('مضغوط') || q.contains('زحمة') || q.contains('زحمه')) {
+    if (q.contains('تعبان') ||
+        q.contains('مضغوط') ||
+        q.contains('زحمة') ||
+        q.contains('زحمه')) {
       return _BotMessage(
         isUser: false,
-        text: 'الله يقويك ويعطيك العافية! خذ نفس عميق، وخلّ الحسابات والتقارير عليّ.. بس اكتب لي الأمر وأنا أنفذه لك بثانية.',
+        text:
+            'الله يقويك ويعطيك العافية! خذ نفس عميق، وخلّ الحسابات والتقارير عليّ.. بس اكتب لي الأمر وأنا أنفذه لك بثانية.',
       );
     }
 
     if (q.contains('طفشان') || q.contains('ملل') || q.contains('زهقان')) {
       return _BotMessage(
         isUser: false,
-        text: 'أبشر بتغيير الجو! إيش رأيك نراجع "الأصناف الراكدة" أو "الأكثر مبيعاً" ونطلع بفكرة عرض قوي ينشّط المبيعات اليوم؟',
+        text:
+            'أبشر بتغيير الجو! إيش رأيك نراجع "الأصناف الراكدة" أو "الأكثر مبيعاً" ونطلع بفكرة عرض قوي ينشّط المبيعات اليوم؟',
       );
     }
 
     if (q.contains('نكتة') || q.contains('نكته') || q.contains('ضحكني')) {
       return _BotMessage(
         isUser: false,
-        text: 'يقولك فيه محاسب تزوج، كتب في بطاقة الدعوة: "حضوركم يسعدنا.. والهدايا تُسجّل في بند الإيرادات!" 😄\nيلا نرجع للشغل عشان الأرباح تزيد!',
+        text:
+            'يقولك فيه محاسب تزوج، كتب في بطاقة الدعوة: "حضوركم يسعدنا.. والهدايا تُسجّل في بند الإيرادات!" 😄\nيلا نرجع للشغل عشان الأرباح تزيد!',
       );
     }
 
-    if (q.contains('ادعي') || q.contains('دعاء') || q.contains('رزق') || q.contains('بركة')) {
+    if (q.contains('ادعي') ||
+        q.contains('دعاء') ||
+        q.contains('رزق') ||
+        q.contains('بركة')) {
       return _BotMessage(
         isUser: false,
-        text: 'اللهم بارك في رزقنا، وافتح لنا أبواب فضلك، ويسّر لنا كل عسير، وارزقنا من حيث لا نحتسب.',
+        text:
+            'اللهم بارك في رزقنا، وافتح لنا أبواب فضلك، ويسّر لنا كل عسير، وارزقنا من حيث لا نحتسب.',
       );
     }
 
@@ -488,7 +517,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         q.contains('عرفني بنفسك')) {
       return _BotMessage(
         isUser: false,
-        text: 'أنا مساعد نبراس الذكي (Nebras SofT AI Ultra)، أساعدك في إدارة مبيعاتك ومخزونك وتقاريرك اليومية بسرعة وسهولة.',
+        text:
+            'أنا مساعد نبراس الذكي (Nebras SofT AI Ultra)، أساعدك في إدارة مبيعاتك ومخزونك وتقاريرك اليومية بسرعة وسهولة.',
       );
     }
 
@@ -515,23 +545,30 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       );
     }
 
-    if (q.contains('بسم الله') || q.contains('توكلنا على الله') || q.contains('فتحنا')) {
+    if (q.contains('بسم الله') ||
+        q.contains('توكلنا على الله') ||
+        q.contains('فتحنا')) {
       return _BotMessage(
         isUser: false,
-        text: 'بسم الله توكلنا على الله! اللهم افتح لنا أبواب رزقك وبارك لنا في يومنا هذا. جاهز لتسجيل أول فاتورة!',
+        text:
+            'بسم الله توكلنا على الله! اللهم افتح لنا أبواب رزقك وبارك لنا في يومنا هذا. جاهز لتسجيل أول فاتورة!',
       );
     }
 
     if (q.contains('قفلنا') || q.contains('خلصنا') || q.contains('انتهينا')) {
       return _BotMessage(
         isUser: false,
-        text: 'الله يعطيكم العافية على تعب اليوم! تحب أجهّز لك تقرير "تقفيل اليوم" عشان تحفظه أو ترسله واتساب؟',
+        text:
+            'الله يعطيكم العافية على تعب اليوم! تحب أجهّز لك تقرير "تقفيل اليوم" عشان تحفظه أو ترسله واتساب؟',
         actionLabel: isCashier ? null : 'تجهيز تقفيل اليوم',
         onAction: isCashier ? null : () => _handleUserQuery('تقفيل اليوم'),
       );
     }
 
-    if (q.contains('نصيحة') || q.contains('نصيحه') || q.contains('فكرة') || q.contains('فكره')) {
+    if (q.contains('نصيحة') ||
+        q.contains('نصيحه') ||
+        q.contains('فكرة') ||
+        q.contains('فكره')) {
       final tips = [
         '💡 نصيحة اليوم: راقب "الأصناف الراكدة" واعمل عليها خصم بسيط أو عرض (اشترِ 2 واحصل على خصم) لتحويلها إلى سيولة سريعة.',
         '💡 نصيحة اليوم: تابع "نواقص المخزون" أولاً بأول حتى لا تخسر عميلاً يبحث عن صنف مطلوب ومربح.',
@@ -550,7 +587,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       final now = DateTime.now();
       final dateStr =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-      final hour12 = now.hour == 0 ? 12 : (now.hour > 12 ? now.hour - 12 : now.hour);
+      final hour12 =
+          now.hour == 0 ? 12 : (now.hour > 12 ? now.hour - 12 : now.hour);
       final period = now.hour >= 12 ? 'مساءً' : 'صباحاً';
       final timeStr = '$hour12:${now.minute.toString().padLeft(2, '0')} $period';
       return _BotMessage(
@@ -574,7 +612,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                 '• "كم [اسم المنتج]" لمعرفة المتوفر بالمخزن\n'
                 '• آلة حاسبة سريعة: اكتب مثلاً 2500 * 4'
             : 'إليك أبرز ما يمكنني فعله لك:\n'
-                '📊 تقارير: "ملخص اليوم"، "تقفيل اليوم"، "تقرير الشهر"، "تحليل المتجر"، "أفضل العملاء"، "مقارنة اليوم"، "طرق الدفع"\n'
+                '📊 تقارير ومحاسبة: "ميزان المراجعة"، "الأرباح والخسائر"، "السندات"، "ملخص اليوم"، "تقفيل اليوم"، "تقرير الشهر"، "تحليل المتجر"، "أفضل العملاء"، "مقارنة اليوم"، "طرق الدفع"\n'
                 '📦 مخزون: "نواقص"، "الأكثر مبيعاً"، "الراكدة"، "رأس المال"، "سعر [منتج]"، "تعديل سعر [منتج] الى [رقم]"، "زود [منتج] [كمية]"\n'
                 '⚡ تنفيذ فوري: "مصروف 500 كهرباء"، "قبض 2000 صيانة"، "تحصيل 5000 من [عميل]"، "تذكير [عميل]"، "كشف [عميل]"، "عميل [اسم] [رقم]"، "منتج [اسم] سعر [رقم] كمية [رقم]"\n'
                 '🧮 حاسبات: "خصم 5000 10%"، "هامش 1000 1500"، أو أي عملية حسابية\n'
@@ -609,10 +647,12 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         );
       }
 
-      final byBarcode = await DatabaseHelper.instance.findProductByBarcode(keyword);
+      final byBarcode =
+          await DatabaseHelper.instance.findProductByBarcode(keyword);
       if (byBarcode != null) {
         final sale = (byBarcode['sale_price'] as num?)?.toDouble() ?? 0.0;
-        final wholesale = (byBarcode['wholesale_price'] as num?)?.toDouble() ?? 0.0;
+        final wholesale =
+            (byBarcode['wholesale_price'] as num?)?.toDouble() ?? 0.0;
         final stock = (byBarcode['stock_quantity'] as num?)?.toDouble() ?? 0.0;
         return _BotMessage(
           isUser: false,
@@ -648,7 +688,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       return _BotMessage(isUser: false, text: buf.toString().trim());
     }
 
-    // قفل الأوامر الإدارية عن الكاشير
+    // قفل الأوامر الإدارية والمحاسبية عن الكاشير
     if (isCashier) {
       return _BotMessage(
         isUser: false,
@@ -658,11 +698,64 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // =========================================================================
+    // الأوامر المحاسبية (ميزان المراجعة، الأرباح والخسائر، السندات)
+    // =========================================================================
+    if (q.contains('ميزان') || q.contains('مراجعة') || q.contains('كشف حساب')) {
+      final rows = await ReportingService.instance.getTrialBalance();
+      double sumDebit = 0.0;
+      double sumCredit = 0.0;
+      for (final r in rows) {
+        sumDebit += ((r['total_debit'] ?? 0.0) as num).toDouble();
+        sumCredit += ((r['total_credit'] ?? 0.0) as num).toDouble();
+      }
+      final balanced = (sumDebit - sumCredit).abs() <= 0.01;
+      return _BotMessage(
+        isUser: false,
+        text: '📊 ملخص ميزان المراجعة ($storeName):\n'
+            '• إجمالي المدين: ${sumDebit.toStringAsFixed(2)} $currency\n'
+            '• إجمالي الدائن: ${sumCredit.toStringAsFixed(2)} $currency\n'
+            '• الحالة: ${balanced ? "متوازن ✅" : "يوجد فرق توازن ⚠️"}',
+        actionLabel: 'فتح التقارير وكشف الحساب',
+        onAction: () => _openErpAction(ErpRoutes.openReports),
+      );
+    }
+
+    if (q.contains('ربح') ||
+        q.contains('خسار') ||
+        q.contains('إيراد') ||
+        q.contains('ايراد')) {
+      final pnl = await ReportingService.instance.getProfitAndLossSummary();
+      final rev = pnl['total_revenue'] ?? 0.0;
+      final exp = pnl['total_expense'] ?? 0.0;
+      final net = pnl['net_profit'] ?? 0.0;
+      return _BotMessage(
+        isUser: false,
+        text: '📈 ملخص الأرباح والخسائر ($storeName):\n'
+            '• إجمالي الإيرادات: ${rev.toStringAsFixed(2)} $currency\n'
+            '• إجمالي المصروفات والتكاليف: ${exp.toStringAsFixed(2)} $currency\n'
+            '• صافي الربح / الخسارة: ${net.toStringAsFixed(2)} $currency',
+        actionLabel: 'فتح التقارير المحاسبية',
+        onAction: () => _openErpAction(ErpRoutes.openReports),
+      );
+    }
+
+    if (q.contains('سند') || q.contains('قبض') || q.contains('صرف')) {
+      return _BotMessage(
+        isUser: false,
+        text:
+            '🧾 يمكنك إصدار سندات القبض والصرف وترحيل قيودها تلقائياً من شاشة السندات المالية.',
+        actionLabel: 'فتح سندات القبض والصرف',
+        onAction: () => _openErpAction(ErpRoutes.openVouchers),
+      );
+    }
+
+    // =========================================================================
     // الأوامر التنفيذية والتحليلية القوية (للمدير فقط)
     // =========================================================================
 
     // حاسبة الخصم السريعة (مثال: خصم 5000 10%)
-    final discountMatch = RegExp(r'^خصم\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)%?$').firstMatch(q);
+    final discountMatch =
+        RegExp(r'^خصم\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)%?$').firstMatch(q);
     if (discountMatch != null) {
       final price = double.tryParse(discountMatch.group(1) ?? '') ?? 0.0;
       final pct = double.tryParse(discountMatch.group(2) ?? '') ?? 0.0;
@@ -678,7 +771,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // حاسبة هامش الربح (مثال: هامش 1000 1500)
-    final marginMatch = RegExp(r'^هامش\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)$').firstMatch(q);
+    final marginMatch =
+        RegExp(r'^هامش\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)$').firstMatch(q);
     if (marginMatch != null) {
       final cost = double.tryParse(marginMatch.group(1) ?? '') ?? 0.0;
       final sell = double.tryParse(marginMatch.group(2) ?? '') ?? 0.0;
@@ -702,10 +796,12 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       final newPrice = double.tryParse(editPriceMatch.group(2) ?? '') ?? 0.0;
       final products = await DatabaseHelper.instance.queryAllProducts();
       final matched = products
-          .where((p) => (p['name'] ?? '').toString().toLowerCase().contains(prodQuery))
+          .where(
+              (p) => (p['name'] ?? '').toString().toLowerCase().contains(prodQuery))
           .toList();
       if (matched.isEmpty) {
-        return _BotMessage(isUser: false, text: 'لم أجد منتجاً يطابق "$prodQuery" لتعديل سعره.');
+        return _BotMessage(
+            isUser: false, text: 'لم أجد منتجاً يطابق "$prodQuery" لتعديل سعره.');
       }
       final prod = matched.first;
       final db = await DatabaseHelper.instance.database;
@@ -724,17 +820,21 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // تزويد كمية المخزون بالأمر المباشر (مثال: زود شاحن 15)
-    final addStockMatch = RegExp(r'^(?:زود|زيادة|اضف كمية)\s+(.+?)\s+(\d+(?:\.\d+)?)$').firstMatch(query.trim());
+    final addStockMatch =
+        RegExp(r'^(?:زود|زيادة|اضف كمية)\s+(.+?)\s+(\d+(?:\.\d+)?)$')
+            .firstMatch(query.trim());
     if (addStockMatch != null) {
       final prodQuery = (addStockMatch.group(1) ?? '').trim().toLowerCase();
       final addedQty = double.tryParse(addStockMatch.group(2) ?? '') ?? 0.0;
       if (addedQty > 0) {
         final products = await DatabaseHelper.instance.queryAllProducts();
         final matched = products
-            .where((p) => (p['name'] ?? '').toString().toLowerCase().contains(prodQuery))
+            .where((p) =>
+                (p['name'] ?? '').toString().toLowerCase().contains(prodQuery))
             .toList();
         if (matched.isEmpty) {
-          return _BotMessage(isUser: false, text: 'لم أجد منتجاً يطابق "$prodQuery".');
+          return _BotMessage(
+              isUser: false, text: 'لم أجد منتجاً يطابق "$prodQuery".');
         }
         final prod = matched.first;
         final oldQty = (prod['stock_quantity'] as num?)?.toDouble() ?? 0.0;
@@ -756,7 +856,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // إضافة عميل جديد بالأمر (مثال: عميل محمد علي 777123456)
-    final addCustMatch = RegExp(r'^عميل\s+([^\d]+?)(?:\s+(\d{7,15}))?$').firstMatch(query.trim());
+    final addCustMatch =
+        RegExp(r'^عميل\s+([^\d]+?)(?:\s+(\d{7,15}))?$').firstMatch(query.trim());
     if (addCustMatch != null) {
       final custName = (addCustMatch.group(1) ?? '').trim();
       final custPhone = (addCustMatch.group(2) ?? '').trim();
@@ -783,12 +884,15 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     // كشف حساب عميل مفصل (مثال: كشف محمد)
     if (q.startsWith('كشف ')) {
       final custQuery = q.replaceFirst('كشف ', '').trim();
-      final customers = await DatabaseHelper.instance.queryContacts(type: 'customer');
+      final customers =
+          await DatabaseHelper.instance.queryContacts(type: 'customer');
       final matched = customers
-          .where((c) => (c['name'] ?? '').toString().toLowerCase().contains(custQuery))
+          .where((c) =>
+              (c['name'] ?? '').toString().toLowerCase().contains(custQuery))
           .toList();
       if (matched.isEmpty) {
-        return _BotMessage(isUser: false, text: 'لم أجد عميلاً يطابق "$custQuery".');
+        return _BotMessage(
+            isUser: false, text: 'لم أجد عميلاً يطابق "$custQuery".');
       }
       final c = matched.first;
       final name = (c['name'] ?? '').toString();
@@ -816,7 +920,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         for (final inv in invs) {
           final tot = (inv['total'] as num?)?.toDouble() ?? 0.0;
           final rem = (inv['remaining'] as num?)?.toDouble() ?? 0.0;
-          buf.writeln('• ${inv['invoice_number']} — الإجمالي: ${tot.toStringAsFixed(1)} | المتبقي: ${rem.toStringAsFixed(1)}');
+          buf.writeln(
+              '• ${inv['invoice_number']} — الإجمالي: ${tot.toStringAsFixed(1)} | المتبقي: ${rem.toStringAsFixed(1)}');
         }
       }
       return _BotMessage(
@@ -828,7 +933,9 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // أفضل 5 عملاء (VIP)
-    if (q.contains('افضل العملاء') || q.contains('أفضل العملاء') || q.contains('كبار العملاء')) {
+    if (q.contains('افضل العملاء') ||
+        q.contains('أفضل العملاء') ||
+        q.contains('كبار العملاء')) {
       final db = await DatabaseHelper.instance.database;
       final rows = await db.rawQuery('''
         SELECT contact_name, COUNT(*) AS inv_count, COALESCE(SUM(total), 0) AS total_spent
@@ -839,19 +946,24 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         LIMIT 5
       ''');
       if (rows.isEmpty) {
-        return _BotMessage(isUser: false, text: 'لا توجد فواتير مسجلة بأسماء عملاء محددين بعد.');
+        return _BotMessage(
+            isUser: false,
+            text: 'لا توجد فواتير مسجلة بأسماء عملاء محددين بعد.');
       }
       final buf = StringBuffer('🏆 أفضل 5 عملاء في $storeName:\n');
       for (int i = 0; i < rows.length; i++) {
         final r = rows[i];
         final spent = (r['total_spent'] as num?)?.toDouble() ?? 0.0;
-        buf.writeln('${i + 1}. ${r['contact_name']} — ${r['inv_count']} فاتورة | ${spent.toStringAsFixed(1)} $currency');
+        buf.writeln(
+            '${i + 1}. ${r['contact_name']} — ${r['inv_count']} فاتورة | ${spent.toStringAsFixed(1)} $currency');
       }
       return _BotMessage(isUser: false, text: buf.toString().trim());
     }
 
     // التحليل الذكي لصحة المتجر
-    if (q.contains('تحليل المتجر') || q.contains('تقييم المحل') || q.contains('صحة المتجر')) {
+    if (q.contains('تحليل المتجر') ||
+        q.contains('تقييم المحل') ||
+        q.contains('صحة المتجر')) {
       final summary = await DatabaseHelper.instance.getFinancialSummary();
       final products = await DatabaseHelper.instance.queryAllProducts();
       final sales = summary['salesTotal'] ?? 0.0;
@@ -864,7 +976,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       }).length;
 
       final marginPct = sales > 0 ? (net / sales) * 100.0 : 0.0;
-      final lowPct = products.isNotEmpty ? (lowCount / products.length) * 100.0 : 0.0;
+      final lowPct =
+          products.isNotEmpty ? (lowCount / products.length) * 100.0 : 0.0;
 
       String status = 'ممتاز 🟢';
       if (lowPct > 25 || (sales > 0 && debt > sales * 0.5)) {
@@ -886,9 +999,13 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // تقفيل اليومية ومشاركتها عبر واتساب / تليجرام
-    if (q.contains('تقفيل') || q.contains('اغلاق') || q.contains('إغلاق') || q.contains('تقرير واتساب')) {
+    if (q.contains('تقفيل') ||
+        q.contains('اغلاق') ||
+        q.contains('إغلاق') ||
+        q.contains('تقرير واتساب')) {
       final today = DateTime.now().toIso8601String().split('T').first;
-      final summary = await DatabaseHelper.instance.getFinancialSummary(datePrefix: today);
+      final summary =
+          await DatabaseHelper.instance.getFinancialSummary(datePrefix: today);
       final products = await DatabaseHelper.instance.queryAllProducts();
       final lowCount = products.where((p) {
         final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
@@ -956,15 +1073,21 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // تحصيل دفعة من عميل (سند قبض سريع)
-    final collectMatch = RegExp(r'^تحصيل\s+(\d+(?:\.\d+)?)\s+من\s+(.+)$').firstMatch(query.trim());
+    final collectMatch = RegExp(r'^تحصيل\s+(\d+(?:\.\d+)?)\s+من\s+(.+)$')
+        .firstMatch(query.trim());
     if (collectMatch != null) {
       final amount = double.tryParse(collectMatch.group(1) ?? '') ?? 0.0;
       final custQuery = (collectMatch.group(2) ?? '').trim().toLowerCase();
       if (amount > 0 && custQuery.isNotEmpty) {
-        final customers = await DatabaseHelper.instance.queryContacts(type: 'customer');
-        final matched = customers.where((c) => (c['name'] ?? '').toString().toLowerCase().contains(custQuery)).toList();
+        final customers =
+            await DatabaseHelper.instance.queryContacts(type: 'customer');
+        final matched = customers
+            .where((c) =>
+                (c['name'] ?? '').toString().toLowerCase().contains(custQuery))
+            .toList();
         if (matched.isEmpty) {
-          return _BotMessage(isUser: false, text: 'لم أجد عميلاً باسم "$custQuery".');
+          return _BotMessage(
+              isUser: false, text: 'لم أجد عميلاً باسم "$custQuery".');
         }
         final customer = matched.first;
         final custId = customer['id'] as int;
@@ -1005,32 +1128,48 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     // تذكير عميل بالدين عبر واتساب
     if (q.startsWith('تذكير ')) {
       final custQuery = q.replaceFirst('تذكير ', '').trim();
-      final customers = await DatabaseHelper.instance.queryContacts(type: 'customer');
-      final matched = customers.where((c) => (c['name'] ?? '').toString().toLowerCase().contains(custQuery)).toList();
+      final customers =
+          await DatabaseHelper.instance.queryContacts(type: 'customer');
+      final matched = customers
+          .where((c) =>
+              (c['name'] ?? '').toString().toLowerCase().contains(custQuery))
+          .toList();
       if (matched.isEmpty) {
-        return _BotMessage(isUser: false, text: 'لم أجد عميلاً يطابق "$custQuery".');
+        return _BotMessage(
+            isUser: false, text: 'لم أجد عميلاً يطابق "$custQuery".');
       }
       final customer = matched.first;
       final custName = (customer['name'] ?? '').toString();
-      final phone = (customer['phone'] ?? '').toString().replaceAll(RegExp(r'[^0-9]'), '');
+      final phone = (customer['phone'] ?? '')
+          .toString()
+          .replaceAll(RegExp(r'[^0-9]'), '');
       final bal = (customer['balance'] as num?)?.toDouble() ?? 0.0;
 
       if (bal <= 0) {
-        return _BotMessage(isUser: false, text: 'العميل "$custName" لا يوجد عليه أي دين حالياً (الرصيد: ${bal.toStringAsFixed(2)} $currency).');
+        return _BotMessage(
+            isUser: false,
+            text:
+                'العميل "$custName" لا يوجد عليه أي دين حالياً (الرصيد: ${bal.toStringAsFixed(2)} $currency).');
       }
       if (phone.isEmpty) {
-        return _BotMessage(isUser: false, text: 'العميل "$custName" عليه رصيد ${bal.toStringAsFixed(2)} $currency، لكن لا يوجد رقم هاتف مسجل له.');
+        return _BotMessage(
+            isUser: false,
+            text:
+                'العميل "$custName" عليه رصيد ${bal.toStringAsFixed(2)} $currency، لكن لا يوجد رقم هاتف مسجل له.');
       }
 
       final fullPhone = phone.startsWith('967') ? phone : '967$phone';
-      final reminderMsg = 'السلام عليكم أخي $custName، نذكركم بلطف بأن الرصيد المتبقي عليكم لدى $storeName هو ${bal.toStringAsFixed(2)} $currency. شكراً لتعاملكم معنا.';
+      final reminderMsg =
+          'السلام عليكم أخي $custName، نذكركم بلطف بأن الرصيد المتبقي عليكم لدى $storeName هو ${bal.toStringAsFixed(2)} $currency. شكراً لتعاملكم معنا.';
 
       return _BotMessage(
         isUser: false,
-        text: 'تم تجهيز رسالة التذكير للعميل "$custName" (الرصيد: ${bal.toStringAsFixed(2)} $currency).',
+        text:
+            'تم تجهيز رسالة التذكير للعميل "$custName" (الرصيد: ${bal.toStringAsFixed(2)} $currency).',
         actionLabel: 'إرسال التذكير عبر واتساب',
         onAction: () async {
-          final uri = Uri.parse('https://wa.me/$fullPhone?text=${Uri.encodeComponent(reminderMsg)}');
+          final uri = Uri.parse(
+              'https://wa.me/$fullPhone?text=${Uri.encodeComponent(reminderMsg)}');
           await launchUrl(uri, mode: LaunchMode.externalApplication);
         },
       );
@@ -1051,14 +1190,17 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       ''');
 
       if (rows.isEmpty) {
-        return _BotMessage(isUser: false, text: 'ممتاز! جميع الأصناف المتوفرة في المخزن عليها حركة بيع.');
+        return _BotMessage(
+            isUser: false,
+            text: 'ممتاز! جميع الأصناف المتوفرة في المخزن عليها حركة بيع.');
       }
 
       final buf = StringBuffer('أصناف راكدة (متوفرة ولم تُبع منها أي حبة):\n');
       for (final r in rows) {
         final qty = (r['stock_quantity'] as num?)?.toDouble() ?? 0.0;
         final price = (r['sale_price'] as num?)?.toDouble() ?? 0.0;
-        buf.writeln('• ${r['name']} — الكمية: ${qty.toInt()} | السعر: ${price.toStringAsFixed(1)} $currency');
+        buf.writeln(
+            '• ${r['name']} — الكمية: ${qty.toInt()} | السعر: ${price.toStringAsFixed(1)} $currency');
       }
       return _BotMessage(isUser: false, text: buf.toString().trim());
     }
@@ -1066,8 +1208,10 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     // تقرير الشهر الحالي
     if (q.contains('الشهر') || q.contains('شهري')) {
       final now = DateTime.now();
-      final monthPrefix = '${now.year}-${now.month.toString().padLeft(2, '0')}';
-      final summary = await DatabaseHelper.instance.getFinancialSummary(datePrefix: monthPrefix);
+      final monthPrefix =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}';
+      final summary = await DatabaseHelper.instance
+          .getFinancialSummary(datePrefix: monthPrefix);
 
       return _BotMessage(
         isUser: false,
@@ -1093,7 +1237,9 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       ''');
 
       if (rows.isEmpty) {
-        return _BotMessage(isUser: false, text: 'لا توجد فواتير مبيعات مسجلة لتحليل طرق الدفع.');
+        return _BotMessage(
+            isUser: false,
+            text: 'لا توجد فواتير مبيعات مسجلة لتحليل طرق الدفع.');
       }
 
       final buf = StringBuffer('إحصائية طرق الدفع للمبيعات:\n');
@@ -1108,13 +1254,15 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                     : 'دفع جزئي';
         final cnt = r['cnt'] ?? 0;
         final total = (r['sum_total'] as num?)?.toDouble() ?? 0.0;
-        buf.writeln('• $label: $cnt فاتورة — ${total.toStringAsFixed(2)} $currency');
+        buf.writeln(
+            '• $label: $cnt فاتورة — ${total.toStringAsFixed(2)} $currency');
       }
       return _BotMessage(isUser: false, text: buf.toString().trim());
     }
 
     // تسجيل مصروف سريع
-    final expenseMatch = RegExp(r'^(?:مصروف|صرف)\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$').firstMatch(q);
+    final expenseMatch =
+        RegExp(r'^(?:مصروف|صرف)\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$').firstMatch(q);
     if (expenseMatch != null) {
       final amount = double.tryParse(expenseMatch.group(1) ?? '') ?? 0.0;
       final note = (expenseMatch.group(2) ?? 'مصروف سريع عبر المساعد').trim();
@@ -1129,7 +1277,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         unawaited(SupabaseSyncService.pushCashTransactionsSnapshot());
         return _BotMessage(
           isUser: false,
-          text: 'تم تسجيل المصروف بنجاح ومزامنته:\n• المبلغ: ${amount.toStringAsFixed(2)} $currency\n• البيان: $note',
+          text:
+              'تم تسجيل المصروف بنجاح ومزامنته:\n• المبلغ: ${amount.toStringAsFixed(2)} $currency\n• البيان: $note',
           actionLabel: 'عرض الصندوق',
           onAction: () => _navigateTo(const CashboxScreen()),
         );
@@ -1137,7 +1286,9 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // تسجيل إيراد / قبض سريع
-    final incomeMatch = RegExp(r'^(?:قبض|ايراد|إيراد)\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$').firstMatch(q);
+    final incomeMatch =
+        RegExp(r'^(?:قبض|ايراد|إيراد)\s+(\d+(?:\.\d+)?)(?:\s+(.+))?$')
+            .firstMatch(q);
     if (incomeMatch != null) {
       final amount = double.tryParse(incomeMatch.group(1) ?? '') ?? 0.0;
       final note = (incomeMatch.group(2) ?? 'إيراد سريع عبر المساعد').trim();
@@ -1152,7 +1303,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
         unawaited(SupabaseSyncService.pushCashTransactionsSnapshot());
         return _BotMessage(
           isUser: false,
-          text: 'تم تسجيل الإيراد بنجاح ومزامنته:\n• المبلغ: ${amount.toStringAsFixed(2)} $currency\n• البيان: $note',
+          text:
+              'تم تسجيل الإيراد بنجاح ومزامنته:\n• المبلغ: ${amount.toStringAsFixed(2)} $currency\n• البيان: $note',
           actionLabel: 'عرض الصندوق',
           onAction: () => _navigateTo(const CashboxScreen()),
         );
@@ -1160,7 +1312,10 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // الأكثر مبيعاً (Top 5)
-    if (q.contains('اكثر') || q.contains('أكثر') || q.contains('الافضل') || q.contains('الأفضل')) {
+    if (q.contains('اكثر') ||
+        q.contains('أكثر') ||
+        q.contains('الافضل') ||
+        q.contains('الأفضل')) {
       final db = await DatabaseHelper.instance.database;
       final rows = await db.rawQuery('''
         SELECT ii.product_name, SUM(ii.quantity) AS total_qty, SUM(ii.total) AS total_sales
@@ -1173,7 +1328,9 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       ''');
 
       if (rows.isEmpty) {
-        return _BotMessage(isUser: false, text: 'لا توجد بيانات مبيعات كافية لتحليل الأكثر مبيعاً بعد.');
+        return _BotMessage(
+            isUser: false,
+            text: 'لا توجد بيانات مبيعات كافية لتحليل الأكثر مبيعاً بعد.');
       }
 
       final buf = StringBuffer('أكثر 5 أصناف مبيعاً:\n');
@@ -1192,10 +1349,16 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     if (q.contains('مقارن') || q.contains('امس') || q.contains('أمس')) {
       final now = DateTime.now();
       final todayStr = now.toIso8601String().split('T').first;
-      final yesterdayStr = now.subtract(const Duration(days: 1)).toIso8601String().split('T').first;
+      final yesterdayStr = now
+          .subtract(const Duration(days: 1))
+          .toIso8601String()
+          .split('T')
+          .first;
 
-      final todaySum = await DatabaseHelper.instance.getFinancialSummary(datePrefix: todayStr);
-      final yestSum = await DatabaseHelper.instance.getFinancialSummary(datePrefix: yesterdayStr);
+      final todaySum = await DatabaseHelper.instance
+          .getFinancialSummary(datePrefix: todayStr);
+      final yestSum = await DatabaseHelper.instance
+          .getFinancialSummary(datePrefix: yesterdayStr);
 
       final todaySales = todaySum['salesTotal'] ?? 0.0;
       final yestSales = yestSum['salesTotal'] ?? 0.0;
@@ -1212,7 +1375,9 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // تقييم رأس المال والمخزون
-    if (q.contains('راس المال') || q.contains('رأس المال') || q.contains('قيمة المخزون')) {
+    if (q.contains('راس المال') ||
+        q.contains('رأس المال') ||
+        q.contains('قيمة المخزون')) {
       final summary = await DatabaseHelper.instance.getFinancialSummary();
       final costVal = summary['inventoryCostValue'] ?? 0.0;
       final saleVal = summary['inventorySaleValue'] ?? 0.0;
@@ -1228,10 +1393,13 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // آخر فاتورة مبيعات + طباعة حرارية فورية
-    if (q.contains('اخر فاتورة') || q.contains('آخر فاتورة') || q.contains('اطبع')) {
+    if (q.contains('اخر فاتورة') ||
+        q.contains('آخر فاتورة') ||
+        q.contains('اطبع')) {
       final sales = await DatabaseHelper.instance.queryInvoices(type: 'sale');
       if (sales.isEmpty) {
-        return _BotMessage(isUser: false, text: 'لا توجد فواتير مبيعات مسجلة حتى الآن.');
+        return _BotMessage(
+            isUser: false, text: 'لا توجد فواتير مبيعات مسجلة حتى الآن.');
       }
       final last = sales.first;
       final invId = last['id'] as int;
@@ -1260,9 +1428,14 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // ملخص اليوم المالي
-    if (q.contains('ملخص') || q.contains('اليوم') || q.contains('مبيعات') || q.contains('ارباح') || q.contains('أرباح')) {
+    if (q.contains('ملخص') ||
+        q.contains('اليوم') ||
+        q.contains('مبيعات') ||
+        q.contains('ارباح') ||
+        q.contains('أرباح')) {
       final today = DateTime.now().toIso8601String().split('T').first;
-      final summary = await DatabaseHelper.instance.getFinancialSummary(datePrefix: today);
+      final summary =
+          await DatabaseHelper.instance.getFinancialSummary(datePrefix: today);
       return _BotMessage(
         isUser: false,
         text: 'ملخص اليوم ($today):\n'
@@ -1277,7 +1450,10 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // نواقص المخزون
-    if (q.contains('نواقص') || q.contains('ناقص') || q.contains('مخزون') || q.contains('جرد')) {
+    if (q.contains('نواقص') ||
+        q.contains('ناقص') ||
+        q.contains('مخزون') ||
+        q.contains('جرد')) {
       final products = await DatabaseHelper.instance.queryAllProducts();
       final lowItems = products.where((p) {
         final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
@@ -1288,7 +1464,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       if (lowItems.isEmpty) {
         return _BotMessage(
           isUser: false,
-          text: 'المخزون ممتاز! لا توجد أصناف وصلت لحد التنبيه حالياً (إجمالي الأصناف: ${products.length}).',
+          text:
+              'المخزون ممتاز! لا توجد أصناف وصلت لحد التنبيه حالياً (إجمالي الأصناف: ${products.length}).',
           actionLabel: 'فتح المخزون',
           onAction: () => _navigateTo(const InventoryScreen()),
         );
@@ -1308,11 +1485,15 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // الديون والعملاء والموردين
-    if (q.contains('ديون') || q.contains('عملاء') || q.contains('موردين') || q.contains('رصيد')) {
+    if (q.contains('ديون') ||
+        q.contains('عملاء') ||
+        q.contains('موردين') ||
+        q.contains('رصيد')) {
       final summary = await DatabaseHelper.instance.getFinancialSummary();
       final custDebt = summary['customersDebt'] ?? 0.0;
       final suppDebt = summary['suppliersDebt'] ?? 0.0;
-      final customers = await DatabaseHelper.instance.queryContacts(type: 'customer');
+      final customers =
+          await DatabaseHelper.instance.queryContacts(type: 'customer');
       final debtors = customers
           .where((c) => ((c['balance'] as num?)?.toDouble() ?? 0.0) > 0)
           .toList()
@@ -1340,19 +1521,25 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
     }
 
     // اختصارات التنقل وإدارة كلمات المرور
-    if (q.contains('اضف منتج') || q.contains('أضف منتج') || q.contains('منتج جديد')) {
+    if (q.contains('اضف منتج') ||
+        q.contains('أضف منتج') ||
+        q.contains('منتج جديد')) {
       return _BotMessage(
         isUser: false,
         text: 'اضغط بالأسفل لإضافة منتج جديد مباشرة.',
         actionLabel: 'إضافة منتج الآن',
-        onAction: () => _navigateTo(const InventoryScreen(openAddDialogOnStart: true)),
+        onAction: () =>
+            _navigateTo(const InventoryScreen(openAddDialogOnStart: true)),
       );
     }
 
-    if (q.contains('كلمة مرور') || q.contains('كلمات المرور') || q.contains('صلاحيات')) {
+    if (q.contains('كلمة مرور') ||
+        q.contains('كلمات المرور') ||
+        q.contains('صلاحيات')) {
       return _BotMessage(
         isUser: false,
-        text: 'يمكنك تعيين أو تعديل كلمات مرور الكاشير والمدير المحاسبي من هنا:',
+        text:
+            'يمكنك تعيين أو تعديل كلمات مرور الكاشير والمدير المحاسبي من هنا:',
         actionLabel: 'إدارة كلمات المرور',
         onAction: () {
           Navigator.of(context).pop();
@@ -1384,14 +1571,17 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
       final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
       return _BotMessage(
         isUser: false,
-        text: 'وجدت الصنف "${p['name']}":\n• سعر البيع: ${sale.toStringAsFixed(1)} $currency\n• الكمية المتوفرة: ${stock.toInt()}',
+        text:
+            'وجدت الصنف "${p['name']}":\n• سعر البيع: ${sale.toStringAsFixed(1)} $currency\n• الكمية المتوفرة: ${stock.toInt()}',
       );
     }
 
     return _BotMessage(
       isUser: false,
-      text: 'لم أفهم الطلب تماماً. اكتب "مساعدة" لعرض جميع الأوامر، أو جرّب:\n'
-          '• تقفيل اليوم • تحليل المتجر • أفضل العملاء\n'
+      text:
+          'لم أفهم الطلب تماماً. اكتب "مساعدة" لعرض جميع الأوامر، أو جرّب:\n'
+          '• تقفيل اليوم • ميزان المراجعة • الأرباح والخسائر\n'
+          '• السندات • تحليل المتجر • أفضل العملاء\n'
           '• مصروف 500 كهرباء • تحصيل 5000 من [اسم العميل]\n'
           '• تعديل سعر [منتج] الى 2000 • زود [منتج] 15',
     );
@@ -1443,7 +1633,9 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isCashier ? 'مساعد نبراس (وضع الكاشير)' : 'مساعد نبراس الذكي Ultra',
+                          isCashier
+                              ? 'مساعد نبراس (وضع الكاشير)'
+                              : 'مساعد نبراس الذكي Ultra',
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.bold,
@@ -1456,7 +1648,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                             status,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Color(0xFFDBEAFE), fontSize: 11),
+                            style: const TextStyle(
+                                color: Color(0xFFDBEAFE), fontSize: 11),
                           ),
                         ),
                       ],
@@ -1464,7 +1657,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                   ),
                   IconButton(
                     tooltip: 'مسح المحادثة',
-                    icon: const Icon(Icons.delete_sweep_outlined, color: Colors.white70),
+                    icon: const Icon(Icons.delete_sweep_outlined,
+                        color: Colors.white70),
                     onPressed: () {
                       setState(() {
                         _messages.clear();
@@ -1484,19 +1678,26 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                 height: 46,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   children: [
                     _buildQuickChip('تقفيل اليوم', Icons.summarize_outlined),
+                    _buildQuickChip('ميزان المراجعة', Icons.balance),
+                    _buildQuickChip('الأرباح والخسائر', Icons.trending_up),
+                    _buildQuickChip('السندات', Icons.request_quote_outlined),
                     _buildQuickChip('تحليل المتجر', Icons.analytics_outlined),
-                    _buildQuickChip('أفضل العملاء', Icons.workspace_premium_outlined),
+                    _buildQuickChip(
+                        'أفضل العملاء', Icons.workspace_premium_outlined),
                     _buildQuickChip('تقرير الشهر', Icons.calendar_month_outlined),
                     _buildQuickChip('طرق الدفع', Icons.payments_outlined),
                     _buildQuickChip('الأكثر مبيعاً', Icons.star_outline_rounded),
                     _buildQuickChip('الراكدة', Icons.inventory_2_outlined),
                     _buildQuickChip('مقارنة اليوم', Icons.compare_arrows_rounded),
-                    _buildQuickChip('رأس المال', Icons.account_balance_outlined),
+                    _buildQuickChip(
+                        'رأس المال', Icons.account_balance_outlined),
                     _buildQuickChip('آخر فاتورة', Icons.receipt_long_outlined),
-                    _buildQuickChip('نواقص المخزون', Icons.warning_amber_rounded),
+                    _buildQuickChip(
+                        'نواقص المخزون', Icons.warning_amber_rounded),
                     _buildQuickChip('الديون', Icons.people_outline),
                     _buildQuickChip('مزامنة الآن', Icons.cloud_sync_rounded),
                   ],
@@ -1548,12 +1749,15 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                             Text(
                               msg.text,
                               style: TextStyle(
-                                color: msg.isUser ? Colors.white : const Color(0xFF1F2937),
+                                color: msg.isUser
+                                    ? Colors.white
+                                    : const Color(0xFF1F2937),
                                 fontSize: 13.5,
                                 height: 1.5,
                               ),
                             ),
-                            if (msg.actionLabel != null && msg.onAction != null) ...[
+                            if (msg.actionLabel != null &&
+                                msg.onAction != null) ...[
                               const SizedBox(height: 8),
                               FilledButton.tonal(
                                 onPressed: msg.onAction,
@@ -1582,7 +1786,8 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                     IconButton(
                       tooltip: 'فحص باركود بالكاميرا',
                       onPressed: _scanBarcodeInBot,
-                      icon: const Icon(Icons.qr_code_scanner, color: Color(0xFF0D9488)),
+                      icon: const Icon(Icons.qr_code_scanner,
+                          color: Color(0xFF0D9488)),
                     ),
                     IconButton(
                       tooltip: 'تحدث بالصوت',
@@ -1602,7 +1807,7 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                       decoration: InputDecoration(
                         hintText: isCashier
                             ? 'اكتب: سعر [منتج] أو عملية حسابية...'
-                            : 'مثال: تقفيل اليوم، تحليل المتجر، مصروف 500...',
+                            : 'مثال: تقفيل اليوم، ميزان المراجعة، السندات...',
                         isDense: true,
                         filled: true,
                         fillColor: const Color(0xFFF3F4F6),
@@ -1617,9 +1822,10 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
                   IconButton.filled(
                     style: IconButton.styleFrom(
                       backgroundColor: const Color(0xFF1545B5),
+                      foregroundColor: Colors.white,
                     ),
                     onPressed: () => _handleUserQuery(_inputCtrl.text),
-                    icon: const Icon(Icons.send_rounded, color: Colors.white),
+                    icon: const Icon(Icons.send_rounded),
                   ),
                 ],
               ),
