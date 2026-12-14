@@ -1,47 +1,106 @@
-name: Build Android & Windows Release
+name: Build Nebras SofT POS (Android & Windows)
 
 on:
   push:
     branches:
       - main
+      - master
   workflow_dispatch:
 
 jobs:
+  # ============================================================================
+  # 1. بناء نسخة الأندرويد (Android APK)
+  # ============================================================================
   build-android:
+    name: Build Android APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: "17"
+          distribution: 'temurin'
+          java-version: '17'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          channel: 'stable'
           cache: true
 
-      - name: Ensure Android platform support exists
+      - name: Generate Android platform files
         run: flutter create --platforms=android .
+
+      - name: Configure Android permissions (Camera, Mic, Bluetooth)
+        run: |
+          python3 -c '
+          path = "android/app/src/main/AndroidManifest.xml"
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.CAMERA"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.BLUETOOTH"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_ADMIN"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+              <uses-permission android:name="android.permission.BLUETOOTH_SCAN"/>
+              <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+          """
+          if "android.permission.CAMERA" not in content:
+              content = content.replace("<application", perms + "\n    <application", 1)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(content)
+          '
+
+      - name: Fix missing namespace for legacy plugins (blue_thermal_printer)
+        run: |
+          cat << 'EOF' >> android/build.gradle.kts
+
+          subprojects {
+              plugins.withId("com.android.library") {
+                  val androidExt = extensions.findByName("android")
+                  if (androidExt != null) {
+                      try {
+                          val getNamespace = androidExt.javaClass.getMethod("getNamespace")
+                          val currentNamespace = getNamespace.invoke(androidExt) as? String
+                          if (currentNamespace.isNullOrEmpty()) {
+                              val setNamespace = androidExt.javaClass.getMethod("setNamespace", String::class.java)
+                              val manifestFile = file("src/main/AndroidManifest.xml")
+                              val pkg = if (manifestFile.exists()) {
+                                  Regex("""package\s*=\s*"([^"]+)"""").find(manifestFile.readText())?.groupValues?.get(1)
+                              } else {
+                                  null
+                              } ?: "com.nebras.${name.replace("-", "_")}"
+                              setNamespace.invoke(androidExt, pkg)
+                          }
+                      } catch (_: Exception) {
+                      }
+                  }
+              }
+          }
+          EOF
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Android APK release
+      - name: Build Release APK
         run: flutter build apk --release
 
-      - name: Upload Android APK artifact
+      - name: Upload Android APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nebras-soft-pos-android-apk
+          name: Nebras-SofT-POS-Android-APK
           path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
 
+  # ============================================================================
+  # 2. بناء نسخة الويندوز (Windows EXE)
+  # ============================================================================
   build-windows:
+    name: Build Windows EXE
     runs-on: windows-latest
 
     steps:
@@ -51,20 +110,31 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          channel: 'stable'
           cache: true
 
-      - name: Ensure Windows desktop support exists
+      - name: Generate Windows platform files
         run: flutter create --platforms=windows .
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Windows release
+      - name: Build Windows Release
         run: flutter build windows --release
 
-      - name: Upload Windows release artifact
+      - name: Package Windows Release into ZIP
+        shell: pwsh
+        run: |
+          $releaseDir = if (Test-Path "build/windows/x64/runner/Release") {
+            "build/windows/x64/runner/Release"
+          } else {
+            "build/windows/runner/Release"
+          }
+          Compress-Archive -Path "$releaseDir\*" -DestinationPath "Nebras-SofT-POS-Windows.zip" -Force
+
+      - name: Upload Windows EXE Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nebras-soft-pos-windows-release
-          path: build/windows/x64/runner/Release/
+          name: Nebras-SofT-POS-Windows-EXE
+          path: Nebras-SofT-POS-Windows.zip
+          if-no-files-found: error
