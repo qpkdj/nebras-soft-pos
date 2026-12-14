@@ -1167,4 +1167,657 @@ class _NebrasBotSheetState extends State<_NebrasBotSheet> {
           isUser: false,
           text: 'تمت إضافة المنتج ومزامنته بنجاح:\n'
               '• الاسم: $prodName\n'
-              '• سعر البيع: ${salePrice.toStringAs
+              '• سعر البيع: ${salePrice.toStringAsFixed(1)} $currency\n'
+              '• الكمية: ${qty.toInt()}',
+          actionLabel: 'فتح المخزون',
+          onAction: () => _navigateTo(const InventoryScreen()),
+        );
+      }
+    }
+
+    if (q.startsWith('تذكير ')) {
+      final custQuery = q.replaceFirst('تذكير ', '').trim();
+      final customers =
+          await DatabaseHelper.instance.queryContacts(type: 'customer');
+      final matched = customers
+          .where((c) =>
+              (c['name'] ?? '').toString().toLowerCase().contains(custQuery))
+          .toList();
+      if (matched.isEmpty) {
+        return _BotMessage(
+            isUser: false, text: 'لم أجد عميلاً يطابق "$custQuery".');
+      }
+      final customer = matched.first;
+      final custName = (customer['name'] ?? '').toString();
+      final phone = (customer['phone'] ?? '')
+          .toString()
+          .replaceAll(RegExp(r'[^0-9]'), '');
+      final bal = (customer['balance'] as num?)?.toDouble() ?? 0.0;
+
+      if (bal <= 0) {
+        return _BotMessage(
+            isUser: false,
+            text:
+                'العميل "$custName" لا يوجد عليه أي دين حالياً (الرصيد: ${bal.toStringAsFixed(2)} $currency).');
+      }
+      if (phone.isEmpty) {
+        return _BotMessage(
+            isUser: false,
+            text:
+                'العميل "$custName" عليه رصيد ${bal.toStringAsFixed(2)} $currency، لكن لا يوجد رقم هاتف مسجل له.');
+      }
+
+      final fullPhone = phone.startsWith('967') ? phone : '967$phone';
+      final reminderMsg =
+          'السلام عليكم أخي $custName، نذكركم بلطف بأن الرصيد المتبقي عليكم لدى $storeName هو ${bal.toStringAsFixed(2)} $currency. شكراً لتعاملكم معنا.';
+
+      return _BotMessage(
+        isUser: false,
+        text:
+            'تم تجهيز رسالة التذكير للعميل "$custName" (الرصيد: ${bal.toStringAsFixed(2)} $currency).',
+        actionLabel: 'إرسال التذكير عبر واتساب',
+        onAction: () async {
+          final uri = Uri.parse(
+              'https://wa.me/$fullPhone?text=${Uri.encodeComponent(reminderMsg)}');
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+        },
+      );
+    }
+
+    if (q.contains('راكد') || q.contains('لم تبع') || q.contains('لم تباع')) {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.rawQuery('''
+        SELECT p.name, p.stock_quantity, p.sale_price
+        FROM products p
+        LEFT JOIN invoice_items ii ON ii.product_id = p.id
+        WHERE p.is_active = 1 AND p.stock_quantity > 0
+        GROUP BY p.id
+        HAVING COUNT(ii.id) = 0
+        ORDER BY p.stock_quantity DESC
+        LIMIT 8
+      ''');
+
+      if (rows.isEmpty) {
+        return _BotMessage(
+            isUser: false,
+            text: 'ممتاز! جميع الأصناف المتوفرة في المخزن عليها حركة بيع.');
+      }
+
+      final buf = StringBuffer('أصناف راكدة (متوفرة ولم تُبع منها أي حبة):\n');
+      for (final r in rows) {
+        final qty = (r['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+        final price = (r['sale_price'] as num?)?.toDouble() ?? 0.0;
+        buf.writeln(
+            '• ${r['name']} — الكمية: ${qty.toInt()} | السعر: ${price.toStringAsFixed(1)} $currency');
+      }
+      return _BotMessage(isUser: false, text: buf.toString().trim());
+    }
+
+    if (q.contains('الشهر') || q.contains('شهري')) {
+      final now = DateTime.now();
+      final monthPrefix =
+          '${now.year}-${now.month.toString().padLeft(2, '0')}';
+      final summary = await DatabaseHelper.instance
+          .getFinancialSummary(datePrefix: monthPrefix);
+
+      return _BotMessage(
+        isUser: false,
+        text: 'تقرير الشهر الحالي ($monthPrefix):\n'
+            '• إجمالي المبيعات: ${(summary['salesTotal'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• إجمالي المشتريات: ${(summary['purchasesTotal'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• مجمل الربح: ${(summary['grossProfit'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• المصروفات: ${(summary['expensesTotal'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• صافي الربح: ${(summary['netProfit'] ?? 0.0).toStringAsFixed(2)} $currency',
+        actionLabel: 'فتح التقارير',
+        onAction: () => _navigateTo(const ReportsScreen()),
+      );
+    }
+
+    if (q.contains('طرق الدفع') || q.contains('محافظ') || q.contains('كاش')) {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.rawQuery('''
+        SELECT payment_method, COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS sum_total
+        FROM invoices
+        WHERE type = 'sale'
+        GROUP BY payment_method
+      ''');
+
+      if (rows.isEmpty) {
+        return _BotMessage(
+            isUser: false,
+            text: 'لا توجد فواتير مبيعات مسجلة لتحليل طرق الدفع.');
+      }
+
+      final buf = StringBuffer('إحصائية طرق الدفع للمبيعات:\n');
+      for (final r in rows) {
+        final method = (r['payment_method'] ?? 'cash').toString();
+        final label = method == 'cash'
+            ? 'نقدي (كاش)'
+            : method == 'wallet'
+                ? 'محافظ إلكترونية'
+                : method == 'credit'
+                    ? 'آجل'
+                    : 'دفع جزئي';
+        final cnt = r['cnt'] ?? 0;
+        final total = (r['sum_total'] as num?)?.toDouble() ?? 0.0;
+        buf.writeln(
+            '• $label: $cnt فاتورة — ${total.toStringAsFixed(2)} $currency');
+      }
+      return _BotMessage(isUser: false, text: buf.toString().trim());
+    }
+
+    if (q.contains('اكثر') ||
+        q.contains('أكثر') ||
+        q.contains('الافضل') ||
+        q.contains('الأفضل')) {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.rawQuery('''
+        SELECT ii.product_name, SUM(ii.quantity) AS total_qty, SUM(ii.total) AS total_sales
+        FROM invoice_items ii
+        INNER JOIN invoices inv ON inv.id = ii.invoice_id
+        WHERE inv.type = 'sale'
+        GROUP BY ii.product_name
+        ORDER BY total_qty DESC
+        LIMIT 5
+      ''');
+
+      if (rows.isEmpty) {
+        return _BotMessage(
+            isUser: false,
+            text: 'لا توجد بيانات مبيعات كافية لتحليل الأكثر مبيعاً بعد.');
+      }
+
+      final buf = StringBuffer('أكثر 5 أصناف مبيعاً:\n');
+      for (int i = 0; i < rows.length; i++) {
+        final r = rows[i];
+        final qty = (r['total_qty'] as num?)?.toDouble() ?? 0.0;
+        final total = (r['total_sales'] as num?)?.toDouble() ?? 0.0;
+        buf.writeln(
+          '${i + 1}. ${r['product_name']} — بيع: ${qty.toInt()} | إجمالي: ${total.toStringAsFixed(1)} $currency',
+        );
+      }
+      return _BotMessage(isUser: false, text: buf.toString().trim());
+    }
+
+    if (q.contains('مقارن') || q.contains('امس') || q.contains('أمس')) {
+      final now = DateTime.now();
+      final todayStr = now.toIso8601String().split('T').first;
+      final yesterdayStr = now
+          .subtract(const Duration(days: 1))
+          .toIso8601String()
+          .split('T')
+          .first;
+
+      final todaySum = await DatabaseHelper.instance
+          .getFinancialSummary(datePrefix: todayStr);
+      final yestSum = await DatabaseHelper.instance
+          .getFinancialSummary(datePrefix: yesterdayStr);
+
+      final todaySales = todaySum['salesTotal'] ?? 0.0;
+      final yestSales = yestSum['salesTotal'] ?? 0.0;
+      final diff = todaySales - yestSales;
+      final trend = diff >= 0 ? 'ارتفاع' : 'انخفاض';
+
+      return _BotMessage(
+        isUser: false,
+        text: 'مقارنة المبيعات:\n'
+            '• اليوم ($todayStr): ${todaySales.toStringAsFixed(2)} $currency\n'
+            '• أمس ($yesterdayStr): ${yestSales.toStringAsFixed(2)} $currency\n'
+            '• الفرق: $trend بمقدار ${diff.abs().toStringAsFixed(2)} $currency',
+      );
+    }
+
+    if (q.contains('راس المال') ||
+        q.contains('رأس المال') ||
+        q.contains('قيمة المخزون')) {
+      final summary = await DatabaseHelper.instance.getFinancialSummary();
+      final costVal = summary['inventoryCostValue'] ?? 0.0;
+      final saleVal = summary['inventorySaleValue'] ?? 0.0;
+      final expectedProfit = (saleVal - costVal).clamp(0.0, double.infinity);
+
+      return _BotMessage(
+        isUser: false,
+        text: 'تقييم المخزون ورأس المال:\n'
+            '• قيمة المخزون (بالتكلفة): ${costVal.toStringAsFixed(2)} $currency\n'
+            '• القيمة المتوقعة (بسعر البيع): ${saleVal.toStringAsFixed(2)} $currency\n'
+            '• الربح المتوقع من البضاعة الحالية: ${expectedProfit.toStringAsFixed(2)} $currency',
+      );
+    }
+
+    if (q.contains('اخر فاتورة') ||
+        q.contains('آخر فاتورة') ||
+        q.contains('اطبع')) {
+      final sales = await DatabaseHelper.instance.queryInvoices(type: 'sale');
+      if (sales.isEmpty) {
+        return _BotMessage(
+            isUser: false, text: 'لا توجد فواتير مبيعات مسجلة حتى الآن.');
+      }
+      final last = sales.first;
+      final invId = last['id'] as int;
+      final total = (last['total'] as num?)?.toDouble() ?? 0.0;
+      final paid = (last['paid'] as num?)?.toDouble() ?? 0.0;
+      return _BotMessage(
+        isUser: false,
+        text: 'آخر فاتورة مبيعات:\n'
+            '• الرقم: ${last['invoice_number']}\n'
+            '• العميل: ${last['contact_name'] ?? 'عميل نقدي'}\n'
+            '• الإجمالي: ${total.toStringAsFixed(2)} $currency (المدفوع: ${paid.toStringAsFixed(2)})',
+        actionLabel: 'طباعة الفاتورة حرارياً',
+        onAction: () => ThermalPrintService.printInvoiceById(invId),
+      );
+    }
+
+    if (q.contains('مزامن') || q.contains('سحاب') || q.contains('تحديث السيرفر')) {
+      final ok = await SupabaseSyncService.syncNow();
+      return _BotMessage(
+        isUser: false,
+        text: ok
+            ? 'تمت المزامنة الشاملة مع السحابة بنجاح!\n${SupabaseSyncService.lastSyncStatus.value}'
+            : 'تعذر الاتصال بالسيرفر حالياً، تأكد من الإنترنت ومفتاح الربط في الإعدادات.',
+      );
+    }
+
+    if (q.contains('ملخص') ||
+        q.contains('اليوم') ||
+        q.contains('مبيعات') ||
+        q.contains('ارباح') ||
+        q.contains('أرباح')) {
+      final today = DateTime.now().toIso8601String().split('T').first;
+      final summary =
+          await DatabaseHelper.instance.getFinancialSummary(datePrefix: today);
+      return _BotMessage(
+        isUser: false,
+        text: 'ملخص اليوم ($today):\n'
+            '• المبيعات: ${(summary['salesTotal'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• المصروفات: ${(summary['expensesTotal'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• صافي الربح: ${(summary['netProfit'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• رصيد الصندوق: ${(summary['cashBalance'] ?? 0.0).toStringAsFixed(2)} $currency\n'
+            '• رصيد المحافظ: ${(summary['walletBalance'] ?? 0.0).toStringAsFixed(2)} $currency',
+        actionLabel: 'فتح التقارير الكاملة',
+        onAction: () => _navigateTo(const ReportsScreen()),
+      );
+    }
+
+    if (q.contains('نواقص') ||
+        q.contains('ناقص') ||
+        q.contains('مخزون') ||
+        q.contains('جرد')) {
+      final products = await DatabaseHelper.instance.queryAllProducts();
+      final lowItems = products.where((p) {
+        final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+        final minStock = (p['min_stock'] as num?)?.toDouble() ?? 2.0;
+        return stock <= minStock;
+      }).toList();
+
+      if (lowItems.isEmpty) {
+        return _BotMessage(
+          isUser: false,
+          text:
+              'المخزون ممتاز! لا توجد أصناف وصلت لحد التنبيه حالياً (إجمالي الأصناف: ${products.length}).',
+          actionLabel: 'فتح المخزون',
+          onAction: () => _navigateTo(const InventoryScreen()),
+        );
+      }
+
+      final buf = StringBuffer('تنبيه نواقص المخزون (${lowItems.length} صنف):\n');
+      for (final p in lowItems.take(6)) {
+        final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+        buf.writeln('• ${p['name']} (المتبقي: ${stock.toInt()})');
+      }
+      return _BotMessage(
+        isUser: false,
+        text: buf.toString().trim(),
+        actionLabel: 'فتح المخزون',
+        onAction: () => _navigateTo(const InventoryScreen()),
+      );
+    }
+
+    if (q.contains('ديون') ||
+        q.contains('عملاء') ||
+        q.contains('موردين') ||
+        q.contains('رصيد')) {
+      final summary = await DatabaseHelper.instance.getFinancialSummary();
+      final custDebt = summary['customersDebt'] ?? 0.0;
+      final suppDebt = summary['suppliersDebt'] ?? 0.0;
+      final customers =
+          await DatabaseHelper.instance.queryContacts(type: 'customer');
+      final debtors = customers
+          .where((c) => ((c['balance'] as num?)?.toDouble() ?? 0.0) > 0)
+          .toList()
+        ..sort((a, b) => ((b['balance'] as num?)?.toDouble() ?? 0.0)
+            .compareTo((a['balance'] as num?)?.toDouble() ?? 0.0));
+
+      final buf = StringBuffer(
+        'ملخص الديون:\n'
+        '• ديون العملاء لنا: ${custDebt.toStringAsFixed(2)} $currency\n'
+        '• مستحقات الموردين لهم: ${suppDebt.toStringAsFixed(2)} $currency',
+      );
+      if (debtors.isNotEmpty) {
+        buf.writeln('\n\nأكبر العملاء المدينين:');
+        for (final c in debtors.take(3)) {
+          final b = (c['balance'] as num?)?.toDouble() ?? 0.0;
+          buf.writeln('• ${c['name']}: ${b.toStringAsFixed(2)} $currency');
+        }
+      }
+      return _BotMessage(
+        isUser: false,
+        text: buf.toString().trim(),
+        actionLabel: 'فتح العملاء والموردين',
+        onAction: () => _navigateTo(const ContactsScreen()),
+      );
+    }
+
+    if (q.contains('اضف منتج') ||
+        q.contains('أضف منتج') ||
+        q.contains('منتج جديد')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'اضغط بالأسفل لإضافة منتج جديد مباشرة.',
+        actionLabel: 'إضافة منتج الآن',
+        onAction: () =>
+            _navigateTo(const InventoryScreen(openAddDialogOnStart: true)),
+      );
+    }
+
+    if (q.contains('كلمة مرور') ||
+        q.contains('كلمات المرور') ||
+        q.contains('صلاحيات')) {
+      return _BotMessage(
+        isUser: false,
+        text:
+            'يمكنك تعيين أو تعديل كلمات مرور الكاشير والمدير المحاسبي من هنا:',
+        actionLabel: 'إدارة كلمات المرور',
+        onAction: () {
+          Navigator.of(context).pop();
+          final ctx = widget.navigatorKey.currentContext;
+          if (ctx != null) {
+            RolePasswordService.showAdminSetPasswordsDialog(ctx);
+          }
+        },
+      );
+    }
+
+    if (q.contains('اعدادات') || q.contains('إعدادات') || q.contains('نسخ')) {
+      return _BotMessage(
+        isUser: false,
+        text: 'إليك اختصار الإعدادات والنسخ الاحتياطي:',
+        actionLabel: 'فتح الإعدادات',
+        onAction: () => _navigateTo(const BackupAndSettingsScreen()),
+      );
+    }
+
+    final products = await DatabaseHelper.instance.queryAllProducts();
+    final directMatches = products
+        .where((p) => (p['name'] ?? '').toString().toLowerCase().contains(q))
+        .toList();
+    if (directMatches.isNotEmpty) {
+      final p = directMatches.first;
+      final sale = (p['sale_price'] as num?)?.toDouble() ?? 0.0;
+      final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+      return _BotMessage(
+        isUser: false,
+        text:
+            'وجدت الصنف "${p['name']}":\n• سعر البيع: ${sale.toStringAsFixed(1)} $currency\n• الكمية المتوفرة: ${stock.toInt()}',
+      );
+    }
+
+    return _BotMessage(
+      isUser: false,
+      text:
+          'لم أفهم الطلب تماماً. اكتب "مساعدة" لعرض جميع الأوامر، أو جرّب:\n'
+          '• تقفيل اليوم • ميزان المراجعة • الأرباح والخسائر\n'
+          '• السندات • تحليل المتجر • أفضل العملاء\n'
+          '• مصروف 500 كهرباء • تحصيل 5000 من [اسم العميل]\n'
+          '• تعديل سعر [منتج] الى 2000 • زود [منتج] 15',
+    );
+  }
+
+  Widget _buildQuickChip(String label, IconData icon) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: ActionChip(
+        avatar: Icon(icon, size: 16, color: AppConstants.primaryBlue),
+        label: Text(label, style: const TextStyle(fontSize: 12)),
+        backgroundColor: const Color(0xFFEFF6FF),
+        onPressed: () => _handleUserQuery(label),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isCashier = RoleManager.isCashierMode.value;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Container(
+        height: MediaQuery.of(context).size.height * 0.80,
+        padding: EdgeInsets.only(bottom: bottomInset),
+        decoration: const BoxDecoration(
+          color: AppConstants.surfaceBg,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: const BoxDecoration(
+                color: AppConstants.primaryBlue,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+              ),
+              child: Row(
+                children: [
+                  const CircleAvatar(
+                    backgroundColor: Colors.white24,
+                    child: Icon(Icons.smart_toy_rounded, color: Colors.white),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isCashier
+                              ? 'مساعد نبراس (وضع الكاشير)'
+                              : 'مساعد نبراس الذكي Ultra',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15.5,
+                          ),
+                        ),
+                        ValueListenableBuilder<String>(
+                          valueListenable: SupabaseSyncService.lastSyncStatus,
+                          builder: (_, status, __) => Text(
+                            status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Color(0xFFDBEAFE), fontSize: 11),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'مسح المحادثة',
+                    icon: const Icon(Icons.delete_sweep_outlined,
+                        color: Colors.white70),
+                    onPressed: () {
+                      setState(() {
+                        _messages.clear();
+                        _addWelcomeMessage();
+                      });
+                    },
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+            ),
+            if (!isCashier)
+              SizedBox(
+                height: 46,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  children: [
+                    _buildQuickChip('تقفيل اليوم', Icons.summarize_outlined),
+                    _buildQuickChip('ميزان المراجعة', Icons.balance),
+                    _buildQuickChip('الأرباح والخسائر', Icons.trending_up),
+                    _buildQuickChip('السندات', Icons.request_quote_outlined),
+                    _buildQuickChip('تحليل المتجر', Icons.analytics_outlined),
+                    _buildQuickChip(
+                        'أفضل العملاء', Icons.workspace_premium_outlined),
+                    _buildQuickChip('تقرير الشهر', Icons.calendar_month_outlined),
+                    _buildQuickChip('طرق الدفع', Icons.payments_outlined),
+                    _buildQuickChip('الأكثر مبيعاً', Icons.star_outline_rounded),
+                    _buildQuickChip('الراكدة', Icons.inventory_2_outlined),
+                    _buildQuickChip('مقارنة اليوم', Icons.compare_arrows_rounded),
+                    _buildQuickChip(
+                        'رأس المال', Icons.account_balance_outlined),
+                    _buildQuickChip('آخر فاتورة', Icons.receipt_long_outlined),
+                    _buildQuickChip(
+                        'نواقص المخزون', Icons.warning_amber_rounded),
+                    _buildQuickChip('الديون', Icons.people_outline),
+                    _buildQuickChip('مزامنة الآن', Icons.cloud_sync_rounded),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollCtrl,
+                padding: const EdgeInsets.all(12),
+                itemCount: _messages.length,
+                itemBuilder: (_, idx) {
+                  final msg = _messages[idx];
+                  return Align(
+                    alignment: msg.isUser
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    child: GestureDetector(
+                      onLongPress: () {
+                        Clipboard.setData(ClipboardData(text: msg.text));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            duration: Duration(milliseconds: 900),
+                            content: Text('تم نسخ النص'),
+                          ),
+                        );
+                      },
+                      child: Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
+                        constraints: BoxConstraints(
+                          maxWidth: MediaQuery.of(context).size.width * 0.82,
+                        ),
+                        decoration: BoxDecoration(
+                          color: msg.isUser
+                              ? AppConstants.primaryBlue
+                              : Colors.white,
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x0D000000),
+                              blurRadius: 4,
+                              offset: Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              msg.text,
+                              style: TextStyle(
+                                color: msg.isUser
+                                    ? Colors.white
+                                    : AppConstants.darkText,
+                                fontSize: 13.5,
+                                height: 1.5,
+                              ),
+                            ),
+                            if (msg.actionLabel != null &&
+                                msg.onAction != null) ...[
+                              const SizedBox(height: 8),
+                              FilledButton.tonal(
+                                onPressed: msg.onAction,
+                                child: Text(msg.actionLabel!),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (_processing)
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
+            Container(
+              color: Colors.white,
+              padding: const EdgeInsets.fromLTRB(8, 8, 8, 10),
+              child: Row(
+                children: [
+                  if (Platform.isAndroid || Platform.isIOS) ...[
+                    IconButton(
+                      tooltip: 'فحص باركود بالكاميرا',
+                      onPressed: _scanBarcodeInBot,
+                      icon: const Icon(Icons.qr_code_scanner,
+                          color: AppConstants.accentTeal),
+                    ),
+                    IconButton(
+                      tooltip: 'تحدث بالصوت',
+                      onPressed: _toggleVoice,
+                      icon: Icon(
+                        _isListening ? Icons.mic : Icons.mic_none_rounded,
+                        color: _isListening
+                            ? AppConstants.dangerRed
+                            : AppConstants.primaryBlue,
+                      ),
+                    ),
+                  ],
+                  Expanded(
+                    child: TextField(
+                      controller: _inputCtrl,
+                      onSubmitted: _handleUserQuery,
+                      decoration: InputDecoration(
+                        hintText: isCashier
+                            ? 'اكتب: سعر [منتج] أو عملية حسابية...'
+                            : 'مثال: تقفيل اليوم، ميزان المراجعة، السندات...',
+                        isDense: true,
+                        filled: true,
+                        fillColor: AppConstants.surfaceBg,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(24),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: AppConstants.primaryBlue,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => _handleUserQuery(_inputCtrl.text),
+                    icon: const Icon(Icons.send_rounded),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
