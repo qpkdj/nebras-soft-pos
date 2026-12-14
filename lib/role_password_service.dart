@@ -1,261 +1,174 @@
-import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'core/constants/app_constants.dart';
+import 'role_manager.dart';
 
 class RolePasswordService {
-  static const String _cashierKey = 'role_pwd_hash_cashier';
-  static const String _accountantKey = 'role_pwd_hash_accountant';
+  RolePasswordService._();
 
-  static String _hashPassword(String password) {
-    return sha256.convert(utf8.encode(password.trim())).toString();
+  static Future<String> getAdminPassword() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(AppConstants.prefAdminPassword) ?? '';
   }
 
-  static Future<bool> hasPassword(String role) async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final key = role == 'accountant' ? _accountantKey : _cashierKey;
-    final hash = (settings[key] ?? '').trim();
-    return hash.isNotEmpty;
+  static Future<String> getCashierPassword() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getString(AppConstants.prefCashierPassword) ?? '';
   }
 
-  static Future<void> setPassword({
-    required String role,
-    required String password,
+  static Future<void> savePasswords({
+    required String adminPassword,
+    required String cashierPassword,
   }) async {
-    final db = await DatabaseHelper.instance.database;
-    final key = role == 'accountant' ? _accountantKey : _cashierKey;
-    final hashed = password.trim().isEmpty ? '' : _hashPassword(password);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(AppConstants.prefAdminPassword, adminPassword.trim());
+    await prefs.setString(
+        AppConstants.prefCashierPassword, cashierPassword.trim());
+  }
 
-    final existing = await db.query(
-      'settings',
-      where: 'key = ?',
-      whereArgs: [key],
-      limit: 1,
-    );
-
-    if (existing.isNotEmpty) {
-      await db.update(
-        'settings',
-        {'value': hashed},
-        where: 'key = ?',
-        whereArgs: [key],
-      );
-    } else {
-      await db.insert('settings', {'key': key, 'value': hashed});
+  /// التحقق من كلمة مرور المدير قبل الانتقال من وضع الكاشير إلى المدير
+  static Future<bool> requestAdminUnlock(BuildContext context) async {
+    final savedPass = await getAdminPassword();
+    if (savedPass.isEmpty) {
+      await RoleManager.switchToAdmin();
+      return true;
     }
-  }
-
-  static Future<bool> verifyPassword({
-    required String role,
-    required String password,
-  }) async {
-    final settings = await DatabaseHelper.instance.getSettingsMap();
-    final key = role == 'accountant' ? _accountantKey : _cashierKey;
-    final savedHash = (settings[key] ?? '').trim();
-
-    // إذا لم يقم المدير بتعيين كلمة مرور لهذا الدور بعد، يُسمح بالدخول مباشرة
-    if (savedHash.isEmpty) return true;
-
-    return _hashPassword(password) == savedHash;
-  }
-
-  /// نافذة يفتحها المدير لتعيين أو تحديث كلمة مرور الكاشير أو المدير المحاسبي
-  static Future<void> showAdminSetPasswordsDialog(BuildContext context) async {
-    String selectedRole = 'cashier';
-    final pwdController = TextEditingController();
-    final confirmController = TextEditingController();
-    bool obscure = true;
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setState) {
-            return AlertDialog(
-              title: const Text('إدارة كلمات مرور الأدوار'),
-              content: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    DropdownButtonFormField<String>(
-                      value: selectedRole,
-                      decoration: const InputDecoration(
-                        labelText: 'اختر الدور',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: const [
-                        DropdownMenuItem(
-                          value: 'cashier',
-                          child: Text('الكاشير'),
-                        ),
-                        DropdownMenuItem(
-                          value: 'accountant',
-                          child: Text('المدير المحاسبي'),
-                        ),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() {
-                            selectedRole = val;
-                            pwdController.clear();
-                            confirmController.clear();
-                          });
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: pwdController,
-                      obscureText: obscure,
-                      decoration: InputDecoration(
-                        labelText: 'كلمة المرور الجديدة',
-                        helperText: 'اتركها فارغة لإلغاء كلمة المرور لهذا الدور',
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            obscure ? Icons.visibility_off : Icons.visibility,
-                          ),
-                          onPressed: () => setState(() => obscure = !obscure),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: confirmController,
-                      obscureText: obscure,
-                      decoration: const InputDecoration(
-                        labelText: 'تأكيد كلمة المرور',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('إلغاء'),
-                ),
-                ElevatedButton(
-                  onPressed: () async {
-                    final p1 = pwdController.text.trim();
-                    final p2 = confirmController.text.trim();
-                    if (p1 != p2) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('كلمتا المرور غير متطابقتين'),
-                        ),
-                      );
-                      return;
-                    }
-                    await setPassword(role: selectedRole, password: p1);
-                    if (ctx.mounted) Navigator.pop(ctx);
-                    if (context.mounted) {
-                      final roleLabel = selectedRole == 'accountant'
-                          ? 'المدير المحاسبي'
-                          : 'الكاشير';
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            p1.isEmpty
-                                ? 'تم إلغاء كلمة مرور $roleLabel'
-                                : 'تم حفظ كلمة مرور $roleLabel بنجاح',
-                          ),
-                        ),
-                      );
-                    }
-                  },
-                  child: const Text('حفظ'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
-
-  /// نافذة التحقق من كلمة المرور عند الدخول إلى وضع الكاشير أو المدير المحاسبي
-  static Future<bool> promptRoleLogin(
-    BuildContext context, {
-    required String role,
-    required String roleTitle,
-  }) async {
-    final exists = await hasPassword(role);
-    if (!exists) return true;
-
-    final controller = TextEditingController();
-    bool obscure = true;
-    bool verified = false;
 
     if (!context.mounted) return false;
+    final ctrl = TextEditingController();
+    final verified = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.lock_outline, color: AppConstants.primaryBlue),
+              SizedBox(width: 8),
+              Text('تأكيد صلاحية المدير'),
+            ],
+          ),
+          content: TextField(
+            controller: ctrl,
+            obscureText: true,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'أدخل كلمة مرور المدير',
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) {
+              Navigator.of(ctx).pop(ctrl.text.trim() == savedPass);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.of(ctx).pop(ctrl.text.trim() == savedPass),
+              child: const Text('فتح الصلاحيات'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (verified == true) {
+      await RoleManager.switchToAdmin();
+      return true;
+    }
+
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('كلمة مرور المدير غير صحيحة'),
+          backgroundColor: AppConstants.dangerRed,
+        ),
+      );
+    }
+    return false;
+  }
+
+  /// نافذة إدارة كلمات مرور المدير والكاشير (تُستدعى من الإعدادات والمساعد الذكي)
+  static Future<void> showAdminSetPasswordsDialog(BuildContext context) async {
+    final currentAdmin = await getAdminPassword();
+    final currentCashier = await getCashierPassword();
+    if (!context.mounted) return;
+
+    final adminCtrl = TextEditingController(text: currentAdmin);
+    final cashierCtrl = TextEditingController(text: currentCashier);
 
     await showDialog<void>(
       context: context,
-      barrierDismissible: false,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setState) {
-            return AlertDialog(
-              title: Text('دخول $roleTitle'),
-              content: TextField(
-                controller: controller,
-                obscureText: obscure,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'أدخل كلمة المرور',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      obscure ? Icons.visibility_off : Icons.visibility,
-                    ),
-                    onPressed: () => setState(() => obscure = !obscure),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.admin_panel_settings, color: AppConstants.primaryBlue),
+              SizedBox(width: 8),
+              Text('إدارة كلمات المرور والصلاحيات'),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'اترك الحقل فارغاً لإلغاء القفل بكلمة مرور لهذا الدور.',
+                  style: TextStyle(fontSize: 12.5, color: Colors.black54),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: adminCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة مرور المدير المحاسبي',
+                    prefixIcon: Icon(Icons.security),
+                    border: OutlineInputBorder(),
                   ),
                 ),
-                onSubmitted: (_) async {
-                  final ok = await verifyPassword(
-                    role: role,
-                    password: controller.text,
-                  );
-                  if (ok) {
-                    verified = true;
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  } else if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('كلمة المرور غير صحيحة')),
-                    );
-                  }
-                },
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  child: const Text('إلغاء'),
-                ),
-                ElevatedButton(
-                  onPressed: () async {
-                    final ok = await verifyPassword(
-                      role: role,
-                      password: controller.text,
-                    );
-                    if (ok) {
-                      verified = true;
-                      if (ctx.mounted) Navigator.pop(ctx);
-                    } else if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('كلمة المرور غير صحيحة')),
-                      );
-                    }
-                  },
-                  child: const Text('دخول'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: cashierCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: 'كلمة مرور الكاشير (اختياري)',
+                    prefixIcon: Icon(Icons.point_of_sale),
+                    border: OutlineInputBorder(),
+                  ),
                 ),
               ],
-            );
-          },
-        );
-      },
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () async {
+                await savePasswords(
+                  adminPassword: adminCtrl.text,
+                  cashierPassword: cashierCtrl.text,
+                );
+                if (ctx.mounted) Navigator.of(ctx).pop();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('تم حفظ كلمات مرور الصلاحيات بنجاح'),
+                      backgroundColor: AppConstants.successGreen,
+                    ),
+                  );
+                }
+              },
+              child: const Text('حفظ التغييرات'),
+            ),
+          ],
+        ),
+      ),
     );
-
-    return verified;
   }
 }
