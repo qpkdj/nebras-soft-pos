@@ -26,15 +26,16 @@ class ActivationResult {
 class DistributorActivationService {
   DistributorActivationService._();
 
-  // بيانات مشروعك في Supabase (تم ربطها تلقائياً)
+  // بيانات الربط السحابي Supabase
   static const String supabaseUrl = 'https://udognrypdragwmydhmzn.supabase.co';
   static const String supabaseAnonKey =
       'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkb2ducnlwZHJhZ3dteWRobXpuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTYwMjc2MjIsImV4cCI6MjExMTYwMzYyMn0.y4rc25UjKYQP7I3LeFkrQDwpLxi9aG3YeWZv5ceR6Po';
 
-  // ضع هنا بيانات بوت تيليجرام الخاص بك أو رابط Webhook لاستلام الإشعارات الفورية
-  static const String telegramBotToken = 'YOUR_TELEGRAM_BOT_TOKEN';
-  static const String telegramChatId = 'YOUR_ADMIN_CHAT_ID';
-  static const String customWebhookUrl = ''; // اختياري: رابط API / Webhook خارجي
+  // بيانات الإشعارات الفورية عبر Telegram
+  static const String telegramBotToken =
+      '9126275651:AAGoSEJYNaHEkZgKVDN9m7Zjba48pbw4l7c';
+  static const String telegramChatId = '767705080';
+  static const String customWebhookUrl = '';
 
   static Map<String, String> get _supabaseHeaders => {
         'apikey': supabaseAnonKey,
@@ -43,7 +44,6 @@ class DistributorActivationService {
         'Prefer': 'return=representation',
       };
 
-  /// تنفيذ طلبات HTTP مع دعم كامل للترميز العربي UTF-8
   static Future> _sendJsonRequest({
     required String method,
     required String url,
@@ -62,7 +62,8 @@ class DistributorActivationService {
         request.add(encoded);
       }
 
-      final response = await request.close().timeout(const Duration(seconds: 15));
+      final response =
+          await request.close().timeout(const Duration(seconds: 15));
       final responseBody = await utf8.decodeStream(response);
       return {
         'statusCode': response.statusCode,
@@ -113,7 +114,8 @@ class DistributorActivationService {
     try {
       final checkRes = await _sendJsonRequest(
         method: 'GET',
-        url: '$supabaseUrl/rest/v1/agent_serials?serial_code=eq.$cleanSerial&select=*',
+        url:
+            '$supabaseUrl/rest/v1/agent_serials?serial_code=eq.$cleanSerial&select=*',
         headers: _supabaseHeaders,
       );
 
@@ -138,7 +140,10 @@ class DistributorActivationService {
       final String? usedDevice = serialData['used_by_device']?.toString();
       final String accountNo = serialData['agent_account_no'].toString();
 
-      if (isUsed && usedDevice != null && usedDevice.isNotEmpty && usedDevice != deviceId) {
+      if (isUsed &&
+          usedDevice != null &&
+          usedDevice.isNotEmpty &&
+          usedDevice != deviceId) {
         return ActivationResult(
           success: false,
           message: 'هذا السيريال مستخدم مسبقاً على جهاز آخر ولا يمكن نقله.',
@@ -175,7 +180,6 @@ class DistributorActivationService {
         );
       }
 
-      // تعليم السيريال كمستخدم وربطه بالجهاز
       await _sendJsonRequest(
         method: 'PATCH',
         url: '$supabaseUrl/rest/v1/agent_serials?serial_code=eq.$cleanSerial',
@@ -214,10 +218,12 @@ class DistributorActivationService {
     } on SocketException {
       return ActivationResult(
         success: false,
-        message: 'لا يوجد اتصال بالإنترنت. تفعيل الوكيل يتطلب اتصالاً مباشراً بالإنترنت.',
+        message:
+            'لا يوجد اتصال بالإنترنت. تفعيل الوكيل يتطلب اتصالاً مباشراً بالإنترنت.',
       );
     } catch (e) {
-      return ActivationResult(success: false, message: 'حدث خطأ أثناء التفعيل: $e');
+      return ActivationResult(
+          success: false, message: 'حدث خطأ أثناء التفعيل: $e');
     }
   }
 
@@ -231,13 +237,13 @@ class DistributorActivationService {
     final agentCode = extractAgentCode(rawAgentCodeOrLink);
     final deviceId = await SectorAndActivationDb.getDeviceHardwareId();
 
-    // تطبيق إعدادات وجداول النشاط التجاري المختار فوراً
     await SectorAndActivationDb.applySectorConfiguration(sector);
 
     try {
       final distRes = await _sendJsonRequest(
         method: 'GET',
-        url: '$supabaseUrl/rest/v1/distributors?agent_code=eq.$agentCode&is_active=eq.true&select=*',
+        url:
+            '$supabaseUrl/rest/v1/distributors?agent_code=eq.$agentCode&is_active=eq.true&select=*',
         headers: _supabaseHeaders,
       );
 
@@ -281,12 +287,12 @@ class DistributorActivationService {
 
       return ActivationResult(
         success: true,
-        message: 'تم تفعيل النظام وتخصيصه لـ (${sector.arabicTitle}) عبر الوكيل: $agentName',
+        message:
+            'تم تفعيل النظام وتخصيصه لـ (${sector.arabicTitle}) عبر الوكيل: $agentName',
         agentCode: agentCode,
         agentAccountNo: agentAccountNo,
       );
     } on SocketException {
-      // حفظ الطلب في sync_queue عند انقطاع الإنترنت ليُرسل الإشعار فور عودة الاتصال
       await SectorAndActivationDb.enqueueSyncTask(
         operationType: 'client_activation',
         payload: {
@@ -319,7 +325,8 @@ class DistributorActivationService {
         agentCode: agentCode,
       );
     } catch (e) {
-      return ActivationResult(success: false, message: 'تعذر إتمام التفعيل: $e');
+      return ActivationResult(
+          success: false, message: 'تعذر إتمام التفعيل: $e');
     }
   }
 
@@ -372,14 +379,16 @@ class DistributorActivationService {
     for (final task in pendingTasks) {
       final int id = task['id'] as int;
       final String opType = task['operation_type'].toString();
-      final Map<String, dynamic> payload = jsonDecode(task['payload_json'].toString());
+      final Map<String, dynamic> payload =
+          jsonDecode(task['payload_json'].toString());
 
       try {
         if (opType == 'client_activation') {
           final agentCode = payload['agent_code'].toString();
           final distRes = await _sendJsonRequest(
             method: 'GET',
-            url: '$supabaseUrl/rest/v1/distributors?agent_code=eq.$agentCode&is_active=eq.true&select=*',
+            url:
+                '$supabaseUrl/rest/v1/distributors?agent_code=eq.$agentCode&is_active=eq.true&select=*',
             headers: _supabaseHeaders,
           );
 
@@ -387,7 +396,8 @@ class DistributorActivationService {
             final List<dynamic> distList = jsonDecode(distRes['body'] as String);
             if (distList.isNotEmpty) {
               final dist = distList.first as Map<String, dynamic>;
-              final sector = BusinessSectorExt.fromCode(payload['sector_code'].toString());
+              final sector = BusinessSectorExt.fromCode(
+                  payload['sector_code'].toString());
 
               await _registerClientInSupabase(
                 clientName: payload['client_name'].toString(),
@@ -407,7 +417,10 @@ class DistributorActivationService {
               );
               await db.insert(
                 'settings',
-                {'key': 'activated_by_agent_name', 'value': dist['full_name'].toString()},
+                {
+                  'key': 'activated_by_agent_name',
+                  'value': dist['full_name'].toString()
+                },
                 conflictAlgorithm: ConflictAlgorithm.replace,
               );
             }
@@ -420,7 +433,7 @@ class DistributorActivationService {
     }
   }
 
-  /// 4. إرسال إشعار فوري باسم الموزع والعميل والنشاط ومعرّف الجهاز (Telegram + Webhook)
+  /// 4. إرسال إشعار فوري باسم الموزع والعميل والنشاط ومعرّف الجهاز
   static Future<void> sendInstantNotification({
     required String title,
     required String agentName,
@@ -440,7 +453,7 @@ class DistributorActivationService {
 🕒 *الوقت:* ${DateTime.now().toLocal()}
 ''';
 
-    if (!telegramBotToken.contains('YOUR_') && !telegramChatId.contains('YOUR_')) {
+    if (telegramBotToken.isNotEmpty && telegramChatId.isNotEmpty) {
       try {
         await _sendJsonRequest(
           method: 'POST',
