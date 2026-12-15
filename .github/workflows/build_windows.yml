@@ -174,6 +174,34 @@ jobs:
       - name: Generate Android platform files
         run: flutter create --platforms=android .
 
+      - name: Apply custom app icon
+        run: |
+          python3 -c '
+          import pathlib, shutil, subprocess, sys
+          subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pillow"])
+          from PIL import Image
+
+          assets = pathlib.Path("assets")
+          imgs = []
+          if assets.exists():
+              for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
+                  imgs.extend(assets.rglob(ext))
+          icon_path = next((p for p in imgs if "icon" in p.stem.lower() or "logo" in p.stem.lower()), imgs[0] if imgs else None)
+
+          if icon_path:
+              print(f"Applying custom Android icon from: {icon_path}")
+              img = Image.open(icon_path).convert("RGBA")
+              res_dir = pathlib.Path("android/app/src/main/res")
+              if res_dir.exists():
+                  anydpi = res_dir / "mipmap-anydpi-v26"
+                  if anydpi.exists():
+                      shutil.rmtree(anydpi)
+                  for folder, px in {"mipmap-mdpi": 48, "mipmap-hdpi": 72, "mipmap-xhdpi": 96, "mipmap-xxhdpi": 144, "mipmap-xxxhdpi": 192}.items():
+                      out = res_dir / folder
+                      out.mkdir(parents=True, exist_ok=True)
+                      img.resize((px, px), Image.Resampling.LANCZOS).save(out / "ic_launcher.png")
+          '
+
       - name: Configure Android permissions (Camera, Mic, Bluetooth)
         run: |
           python3 -c '
@@ -411,6 +439,29 @@ jobs:
 
       - name: Generate Windows platform files
         run: flutter create --platforms=windows .
+
+      - name: Apply custom app icon
+        shell: pwsh
+        run: |
+          python -c '
+          import pathlib, subprocess, sys
+          subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pillow"])
+          from PIL import Image
+
+          assets = pathlib.Path("assets")
+          imgs = []
+          if assets.exists():
+              for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
+                  imgs.extend(assets.rglob(ext))
+          icon_path = next((p for p in imgs if "icon" in p.stem.lower() or "logo" in p.stem.lower()), imgs[0] if imgs else None)
+
+          if icon_path:
+              print(f"Applying custom Windows icon from: {icon_path}")
+              img = Image.open(icon_path).convert("RGBA")
+              win_ico = pathlib.Path("windows/runner/resources/app_icon.ico")
+              if win_ico.parent.exists():
+                  img.resize((256, 256), Image.Resampling.LANCZOS).save(win_ico, format="ICO", sizes=[(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
+          '
 
       - name: Install dependencies
         run: flutter pub get
