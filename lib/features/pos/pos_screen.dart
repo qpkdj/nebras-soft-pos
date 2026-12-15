@@ -5,6 +5,7 @@ import '../../core/database/database_helper.dart';
 import '../../core/database/sector_and_activation_db.dart';
 import '../../core/database/sector_inventory_service.dart';
 import '../inventory/widgets/sector_product_fields_widget.dart';
+import '../../core/printing/sector_printing_service.dart';
 
 class PosCartItem {
   final Map<String, dynamic> product;
