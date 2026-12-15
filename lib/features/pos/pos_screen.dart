@@ -4,8 +4,8 @@ import '../../core/constants/app_constants.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/database/sector_and_activation_db.dart';
 import '../../core/database/sector_inventory_service.dart';
-import '../inventory/widgets/sector_product_fields_widget.dart';
 import '../../core/printing/sector_printing_service.dart';
+import '../inventory/widgets/sector_product_fields_widget.dart';
 
 class PosCartItem {
   final Map<String, dynamic> product;
@@ -147,8 +147,7 @@ class _PosScreenState extends State<PosScreen> {
     );
 
     setState(() {
-      final index =
-          _cart.indexWhere((c) => c.product['id'] == product['id']);
+      final index = _cart.indexWhere((c) => c.product['id'] == product['id']);
       if (index >= 0) {
         _cart[index].quantity += 1;
         _cart[index].unitPrice = price;
@@ -170,8 +169,7 @@ class _PosScreenState extends State<PosScreen> {
     });
   }
 
-  double get _subTotal =>
-      _cart.fold(0.0, (sum, item) => sum + item.lineTotal);
+  double get _subTotal => _cart.fold(0.0, (sum, item) => sum + item.lineTotal);
 
   double get _discount => double.tryParse(_discountCtrl.text.trim()) ?? 0.0;
 
@@ -189,6 +187,11 @@ class _PosScreenState extends State<PosScreen> {
     final db = await DatabaseHelper.instance.database;
     final invoiceNo = 'INV-${DateTime.now().millisecondsSinceEpoch}';
     final nowIso = DateTime.now().toIso8601String();
+
+    final savedSubTotal = _subTotal;
+    final savedDiscount = _discount;
+    final savedGrandTotal = _grandTotal;
+    final soldItemsSnapshot = List<PosCartItem>.from(_cart);
 
     await db.transaction((txn) async {
       final invCols = await _getTableColumns(txn, 'invoices');
@@ -209,18 +212,18 @@ class _PosScreenState extends State<PosScreen> {
       if (invCols.contains('payment_method')) {
         invData['payment_method'] = _paymentMethod;
       }
-      if (invCols.contains('subtotal')) invData['subtotal'] = _subTotal;
-      if (invCols.contains('discount')) invData['discount'] = _discount;
+      if (invCols.contains('subtotal')) invData['subtotal'] = savedSubTotal;
+      if (invCols.contains('discount')) invData['discount'] = savedDiscount;
       if (invCols.contains('total_amount')) {
-        invData['total_amount'] = _grandTotal;
+        invData['total_amount'] = savedGrandTotal;
       } else if (invCols.contains('total')) {
-        invData['total'] = _grandTotal;
+        invData['total'] = savedGrandTotal;
       }
       if (invCols.contains('created_at')) invData['created_at'] = nowIso;
 
       final invoiceId = await txn.insert('invoices', invData);
 
-      for (final item in _cart) {
+      for (final item in soldItemsSnapshot) {
         final pid = item.product['id'] as int;
         final attrs =
             (item.product['sector_attributes'] as Map<String, dynamic>?) ?? {};
@@ -269,9 +272,6 @@ class _PosScreenState extends State<PosScreen> {
       }
     });
 
-    final soldItemsSnapshot = List<PosCartItem>.from(_cart);
-    final finalTotal = _grandTotal;
-
     setState(() {
       _cart.clear();
       _discountCtrl.text = '0';
@@ -282,13 +282,51 @@ class _PosScreenState extends State<PosScreen> {
     await _showReceiptDialog(
       invoiceNo: invoiceNo,
       items: soldItemsSnapshot,
-      total: finalTotal,
+      subTotal: savedSubTotal,
+      discount: savedDiscount,
+      total: savedGrandTotal,
+    );
+  }
+
+  Future<void> _triggerReceiptPrint({
+    required String invoiceNo,
+    required List<PosCartItem> items,
+    required double subTotal,
+    required double discount,
+    required double total,
+    required bool is58mm,
+  }) async {
+    final printItems = items.map((i) {
+      return ReceiptPrintItem(
+        name: i.product['name']?.toString() ?? '',
+        barcode: i.product['barcode']?.toString() ?? '',
+        quantity: i.quantity,
+        unitPrice: i.unitPrice,
+        lineTotal: i.lineTotal,
+        sectorAttributes:
+            (i.product['sector_attributes'] as Map<String, dynamic>?) ?? {},
+      );
+    }).toList();
+
+    await SectorPrintingService.printThermalReceipt(
+      context: context,
+      invoiceNumber: invoiceNo,
+      customerName: _selectedContactName,
+      paymentMethod: _paymentMethod,
+      isWholesale: _useWholesalePrice,
+      items: printItems,
+      subTotal: subTotal,
+      discount: discount,
+      grandTotal: total,
+      is58mm: is58mm,
     );
   }
 
   Future<void> _showReceiptDialog({
     required String invoiceNo,
     required List<PosCartItem> items,
+    required double subTotal,
+    required double discount,
     required double total,
   }) async {
     await showDialog<void>(
@@ -312,7 +350,8 @@ class _PosScreenState extends State<PosScreen> {
                     style: const TextStyle(fontWeight: FontWeight.bold)),
                 Text('العميل: $_selectedContactName'),
                 Text('طريقة الدفع: $_paymentMethod'),
-                Text('نوع التسعير: ${_useWholesalePrice ? 'جملة / موزع' : 'تجزئة'}'),
+                Text(
+                    'نوع التسعير: ${_useWholesalePrice ? 'جملة / موزع' : 'تجزئة'}'),
                 const Divider(),
                 ...items.map((item) {
                   final attrs = (item.product['sector_attributes']
@@ -355,7 +394,35 @@ class _PosScreenState extends State<PosScreen> {
             ),
           ),
           actions: [
-            ElevatedButton(
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppConstants.primaryBlue,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => _triggerReceiptPrint(
+                invoiceNo: invoiceNo,
+                items: items,
+                subTotal: subTotal,
+                discount: discount,
+                total: total,
+                is58mm: false,
+              ),
+              icon: const Icon(Icons.print_rounded, size: 18),
+              label: const Text('طباعة 80mm'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _triggerReceiptPrint(
+                invoiceNo: invoiceNo,
+                items: items,
+                subTotal: subTotal,
+                discount: discount,
+                total: total,
+                is58mm: true,
+              ),
+              icon: const Icon(Icons.receipt_long_rounded, size: 18),
+              label: const Text('58mm'),
+            ),
+            TextButton(
               onPressed: () => Navigator.pop(ctx),
               child: const Text('إغلاق'),
             ),
@@ -559,7 +626,8 @@ class _PosScreenState extends State<PosScreen> {
                       if (val == null) {
                         _selectedContactName = 'عميل نقدي عام';
                       } else {
-                        final found = _contacts.firstWhere((e) => e['id'] == val);
+                        final found =
+                            _contacts.firstWhere((e) => e['id'] == val);
                         _selectedContactName = found['name'].toString();
                       }
                     });
