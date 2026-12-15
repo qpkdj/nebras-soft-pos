@@ -114,25 +114,12 @@ jobs:
               text = path.read_text(encoding="utf-8")
               if path.name == "supabase_sync.dart":
                   text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_str}?{GT}", text)
+                  text = re.sub(r"Future\.wait" + GT + r"+", "Future.wait", text)
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
 
-              # إغلاق القوس الثالث الناقص في Future<List>> أو dynamic
-              text = re.sub(
-                  r"Future" + LT + r"List" + LT + r"Map" + LT + r"[^" + LT + GT + r"]+" + GT + GT + r"(?!" + GT + r")",
-                  lambda m: m.group(0) + GT,
-                  text
-              )
-              text = re.sub(
-                  r"(?<!" + LT + r")Future" + LT + r"Map" + LT + r"[^" + LT + GT + r"]+" + GT + r"(?!" + GT + r")",
-                  lambda m: m.group(0) + GT,
-                  text
-              )
-              text = re.sub(
-                  r"(?<!" + LT + r")List" + LT + r"Map" + LT + r"[^" + LT + GT + r"]+" + GT + r"(?!" + GT + r")",
-                  lambda m: m.group(0) + GT,
-                  text
-              )
+              # إصلاح Future<List> مباشرة إلى Future<List>> بثلاثة أقواس
+              text = re.sub(r"Future" + LT + r"List" + LT + r"Map" + GT + r"+", fut_list_map, text)
 
               text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
               text = re.sub(r"Future" + GT + r"+", fut_list_map, text)
@@ -140,7 +127,7 @@ jobs:
               text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
               text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
 
-              # إصلاح القوائم الفارغة والممتلئة ذات الأقواس المبتورة (>>[] و >>[ و >>{)
+              # إصلاح القوائم والكائنات ذات الأقواس المبتورة (>>[] و >>[ و >>{)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_dyn}{GT}[]", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[", rf"\1[", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
@@ -355,25 +342,12 @@ jobs:
               text = path.read_text(encoding="utf-8")
               if path.name == "supabase_sync.dart":
                   text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_str}?{GT}", text)
+                  text = re.sub(r"Future\.wait" + GT + r"+", "Future.wait", text)
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
 
-              # إغلاق القوس الثالث الناقص في Future<List>> أو dynamic
-              text = re.sub(
-                  r"Future" + LT + r"List" + LT + r"Map" + LT + r"[^" + LT + GT + r"]+" + GT + GT + r"(?!" + GT + r")",
-                  lambda m: m.group(0) + GT,
-                  text
-              )
-              text = re.sub(
-                  r"(?<!" + LT + r")Future" + LT + r"Map" + LT + r"[^" + LT + GT + r"]+" + GT + r"(?!" + GT + r")",
-                  lambda m: m.group(0) + GT,
-                  text
-              )
-              text = re.sub(
-                  r"(?<!" + LT + r")List" + LT + r"Map" + LT + r"[^" + LT + GT + r"]+" + GT + r"(?!" + GT + r")",
-                  lambda m: m.group(0) + GT,
-                  text
-              )
+              # إصلاح Future<List> مباشرة إلى Future<List>> بثلاثة أقواس
+              text = re.sub(r"Future" + LT + r"List" + LT + r"Map" + GT + r"+", fut_list_map, text)
 
               text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
               text = re.sub(r"Future" + GT + r"+", fut_list_map, text)
@@ -381,7 +355,7 @@ jobs:
               text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
               text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
 
-              # إصلاح القوائم الفارغة والممتلئة ذات الأقواس المبتورة (>>[] و >>[ و >>{)
+              # إصلاح القوائم والكائنات ذات الأقواس المبتورة (>>[] و >>[ و >>{)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_dyn}{GT}[]", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[", rf"\1[", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
