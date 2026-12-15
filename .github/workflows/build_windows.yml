@@ -19,6 +19,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Repair stripped Dart generics and imports
+        run: |
+          python3 - << 'EOF'
+          import pathlib
+
+          for path in pathlib.Path("lib").rglob("*.dart"):
+              text = path.read_text(encoding="utf-8")
+              if path.name == "backup_and_settings_screen.dart":
+                  text = text.replace("required List> children", "required List<Widget> children")
+              if path.name == "supabase_sync.dart":
+                  text = text.replace("Future?>", "Future?>")
+              text = text.replace("Future?>", "Future?>")
+              text = text.replace("Future>", "Future<List>>")
+              text = text.replace("List>", "List>")
+              text = text.replace(".cast>", ".cast>")
+              text = text.replace(">[]", ">[]")
+              text = text.replace(
+                  "SharePlus.instance.share(ShareParams(text: reportText));",
+                  "Share.share(reportText);"
+              )
+              path.write_text(text, encoding="utf-8")
+          EOF
+
       - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
@@ -36,7 +59,7 @@ jobs:
 
       - name: Configure Android permissions (Camera, Mic, Bluetooth)
         run: |
-          python3 -c '
+          python3 - << 'EOF'
           path = "android/app/src/main/AndroidManifest.xml"
           with open(path, "r", encoding="utf-8") as f:
               content = f.read()
@@ -53,7 +76,7 @@ jobs:
               content = content.replace("<application", perms + "\n    <application", 1)
           with open(path, "w", encoding="utf-8") as f:
               f.write(content)
-          '
+          EOF
 
       - name: Fix missing namespace for legacy plugins (blue_thermal_printer)
         run: |
@@ -106,6 +129,26 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Repair stripped Dart generics and imports
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path "lib" -Filter "*.dart" -Recurse | ForEach-Object {
+            $text = Get-Content $_.FullName -Raw -Encoding UTF8
+            if ($_.Name -eq "backup_and_settings_screen.dart") {
+              $text = $text.Replace("required List> children", "required List<Widget> children")
+            }
+            if ($_.Name -eq "supabase_sync.dart") {
+              $text = $text.Replace("Future?>", "Future?>")
+            }
+            $text = $text.Replace("Future?>", "Future?>")
+            $text = $text.Replace("Future>", "Future<List>>")
+            $text = $text.Replace("List>", "List>")
+            $text = $text.Replace(".cast>", ".cast>")
+            $text = $text.Replace(">[]", ">[]")
+            $text = $text.Replace("SharePlus.instance.share(ShareParams(text: reportText));", "Share.share(reportText);")
+            Set-Content -Path $_.FullName -Value $text -Encoding UTF8
+          }
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
