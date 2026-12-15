@@ -100,52 +100,116 @@ jobs:
           list_map = f"List{LT}{map_dyn}{GT}"
           fut_list_map = f"Future{LT}{list_map}{GT}"
 
+          # 1. إنشاء / تحديث backup_service.dart بجميع الدوال المطلوبة
+          backup_code = (
+              "import 'dart:convert';\n"
+              "import 'dart:io';\n"
+              "import 'package:file_picker/file_picker.dart';\n"
+              "import 'package:path/path.dart' as p;\n"
+              "import 'package:path_provider/path_provider.dart';\n"
+              "import 'package:share_plus/share_plus.dart';\n"
+              "import '../database/database_helper.dart';\n\n"
+              "class BackupService {\n"
+              "  static Future<String> createLocalDatabaseBackup() async {\n"
+              "    final db = await DatabaseHelper.instance.database;\n"
+              "    final dir = await getApplicationDocumentsDirectory();\n"
+              "    final backupPath = p.join(dir.path, 'nebras_backup_${DateTime.now().millisecondsSinceEpoch}.db');\n"
+              "    await File(db.path).copy(backupPath);\n"
+              "    return backupPath;\n"
+              "  }\n\n"
+              "  static Future<String> createLocalBackup() => createLocalDatabaseBackup();\n\n"
+              "  static Future<void> exportAndShareBackup() async {\n"
+              "    final path = await createLocalDatabaseBackup();\n"
+              "    if (path.isNotEmpty) {\n"
+              "      await Share.shareXFiles([XFile(path)], text: 'نسخة احتياطية - نظام نبراس SofT POS');\n"
+              "    }\n"
+              "  }\n\n"
+              "  static Future<String> exportJsonSnapshot() async {\n"
+              "    final db = await DatabaseHelper.instance.database;\n"
+              "    final dir = await getApplicationDocumentsDirectory();\n"
+              "    final tables = ['products', 'customers', 'sales', 'settings'];\n"
+              "    final snap = <String, dynamic>{};\n"
+              "    for (final t in tables) {\n"
+              "      try { snap[t] = await db.query(t); } catch (_) {}\n"
+              "    }\n"
+              "    final out = File(p.join(dir.path, 'nebras_snapshot_${DateTime.now().millisecondsSinceEpoch}.json'));\n"
+              "    await out.writeAsString(jsonEncode(snap));\n"
+              "    return out.path;\n"
+              "  }\n\n"
+              "  static Future<bool> restoreDatabaseFromFile() async {\n"
+              "    final res = await FilePicker.platform.pickFiles();\n"
+              "    if (res == null || res.files.single.path == null) return false;\n"
+              "    final db = await DatabaseHelper.instance.database;\n"
+              "    await File(res.files.single.path!).copy(db.path);\n"
+              "    return true;\n"
+              "  }\n"
+              "}\n"
+          )
           for b_dir in ["lib/core/services", "lib/core/sync"]:
               d = pathlib.Path(b_dir)
               if d.exists():
-                  b_file = d / "backup_service.dart"
-                  if not b_file.exists():
-                      b_file.write_text(
-                          "import 'dart:io';\n"
-                          "import 'package:path/path.dart' as p;\n"
-                          "import 'package:path_provider/path_provider.dart';\n\n"
-                          "class BackupService {\n"
-                          "  static Future<String> createLocalBackup() async {\n"
-                          "    final dir = await getApplicationDocumentsDirectory();\n"
-                          "    final dbFile = File(p.join(dir.path, 'nebras_pos.db'));\n"
-                          "    if (!await dbFile.exists()) return '';\n"
-                          "    final backupPath = p.join(dir.path, 'backup_${DateTime.now().millisecondsSinceEpoch}.db');\n"
-                          "    await dbFile.copy(backupPath);\n"
-                          "    return backupPath;\n"
-                          "  }\n"
-                          "}\n",
-                          encoding="utf-8",
-                      )
-                  break
+                  (d / "backup_service.dart").write_text(backup_code, encoding="utf-8")
 
-          modern_files = {
-              "distributor_activation_service.dart",
-              "deep_link_handler.dart",
-              "unified_activation_screen.dart",
-              "home_dashboard_screen.dart",
-              "inventory_screen.dart",
-              "pos_screen.dart",
-              "main.dart",
-              "backup_service.dart",
-          }
+          # 2. إصلاح WalletConfigHelper في backup_and_settings_screen.dart
+          bas = pathlib.Path("lib/features/settings/backup_and_settings_screen.dart")
+          if bas.exists():
+              b_text = bas.read_text(encoding="utf-8")
+              if "WalletConfigHelper" in b_text and "class WalletConfigHelper" not in b_text:
+                  b_text += (
+                      "\nclass WalletConfigHelper {\n"
+                      "  static String get defaultProvider => 'جوالي / ون كاش / كريمي';\n"
+                      "  static List<String> get supportedWallets => ['جوالي', 'ون كاش', 'كريمي', 'فلوسك', 'محفظتي'];\n"
+                      "}\n"
+                  )
+              b_text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", b_text)
+              bas.write_text(b_text, encoding="utf-8")
 
+          # 3. إصلاح ملفات القطاع والتفعيل والطباعة بدقة
           for path in pathlib.Path("lib").rglob("*.dart"):
+              if path.name == "backup_service.dart":
+                  continue
               text = path.read_text(encoding="utf-8")
 
               if path.name == "sector_and_activation_db.dart":
+                  text = re.sub(r"List" + GT + r"+\s+get\s+fields\s*=>", f"List{LT}{map_str}{GT} get fields =>", text)
                   text = re.sub(r"Future[^\n]*?(\s+getProductAttributes\b)", f"Future{LT}{map_dyn}{GT}\\1", text)
                   text = re.sub(r"Future[^\n]*?(\s+getPendingSyncTasks\b)", f"{fut_list_map}\\1", text)
                   text = re.sub(r"return rows\.map\([^\n]+;", f"return rows.map((e) => {map_dyn}.from(e)).toList();", text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
+              if path.name == "distributor_activation_service.dart":
+                  text = re.sub(r"static\s+Map" + GT + r"+\s+get\s+_supabaseHeaders\s*=>", f"static {map_str} get _supabaseHeaders =>", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+_sendJsonRequest\s*\(", f"static Future{LT}{map_dyn}{GT} _sendJsonRequest(", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+headers,", f"{map_str}? headers,", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+body,", f"{map_dyn}? body,", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+processPendingSyncQueue\b", f"static Future{LT}void{GT} processPendingSyncQueue", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+_registerClientInSupabase\b", f"static Future{LT}void{GT} _registerClientInSupabase", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+sendInstantNotification\b", f"static Future{LT}void{GT} sendInstantNotification", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+_saveLocalActivationState\b", f"static Future{LT}void{GT} _saveLocalActivationState", text)
+                  text = re.sub(r"final\s+List" + GT + r"+\s+(\w+)\s*=", f"final List{LT}dynamic{GT} \\1 =", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", f"List{LT}dynamic{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
+              if path.name == "unified_activation_screen.dart":
+                  text = re.sub(r"final\s+List" + GT + r"+\s+_countryCodes\s*=", f"final List{LT}{map_str}{GT} _countryCodes =", text)
+                  text = re.sub(r"static\s+const\s+List" + GT + r"+\s+_countryCodes\s*=", f"static const List{LT}{map_str}{GT} _countryCodes =", text)
+                  text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
+                  text = re.sub(r"DropdownMenuItem" + GT + r"+", f"DropdownMenuItem{LT}String{GT}", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, String{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
               if path.name == "sector_inventory_service.dart":
                   text = re.sub(r"Future[^\n]*?(\s+getProductsWithSectorAttributes\b)", f"{fut_list_map}\\1", text)
+                  text = re.sub(r"final\s+List" + GT + r"+\s+rows\s*=", f"final {list_map} rows =", text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
@@ -155,6 +219,8 @@ jobs:
                       f"final {map_dyn} existing = await SectorAndActivationDb.getProductAttributes",
                       text,
                   )
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
@@ -164,6 +230,11 @@ jobs:
                   text = re.sub(r"List[^\n]*?(\s+_serials\s*=)", f"{list_map}\\1", text)
                   text = re.sub(r"List[^\n]*?(\s+_distributors\s*=)", f"{list_map}\\1", text)
                   text = re.sub(r"List[^\n]*?(\s+_clients\s*=)", f"{list_map}\\1", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+body", f"{map_dyn}? body", text)
+                  text = re.sub(r"\.from\(", f"{list_map}.from(", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
@@ -172,18 +243,16 @@ jobs:
                   text = re.sub(r"static\s+Future[^\n]*?(\s+_getStoreHeaderInfo\b)", f"static Future{LT}{map_str}{GT}\\1", text)
                   text = re.sub(r"final\s+map\s*=\s*[^;]*\{\};", f"final map = {LT}String, String{GT}{{}};", text)
                   text = re.sub(r"final\s+lines\s*=\s*[^;]*\[\];", f"final lines = {LT}String{GT}[];", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
                   path.write_text(text, encoding="utf-8")
-                  continue
-
-              if path.name in modern_files:
                   continue
 
               if path.name == "supabase_sync.dart":
                   text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_str}?{GT}", text)
                   text = re.sub(r"Future\.wait" + GT + r"+", "Future.wait", text)
-              if path.name == "backup_and_settings_screen.dart":
-                  text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
 
+              # إصلاح عام لبقية الملفات (بما فيها inventory_screen.dart و pos_screen.dart)
               text = re.sub(r"Future" + LT + r"List" + LT + r"Map" + GT + r"+", fut_list_map, text)
               text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
               text = re.sub(r"Future" + GT + r"+", fut_list_map, text)
@@ -255,7 +324,6 @@ jobs:
         run: |
           flutter config --enable-windows-desktop
           flutter create --platforms=windows --org com.nebrassoft.pos .
-          Get-ChildItem -Path "windows"
 
       - name: Repair Dart types and verify services
         shell: pwsh
@@ -278,52 +346,113 @@ jobs:
           list_map = f"List{LT}{map_dyn}{GT}"
           fut_list_map = f"Future{LT}{list_map}{GT}"
 
+          backup_code = (
+              "import 'dart:convert';\n"
+              "import 'dart:io';\n"
+              "import 'package:file_picker/file_picker.dart';\n"
+              "import 'package:path/path.dart' as p;\n"
+              "import 'package:path_provider/path_provider.dart';\n"
+              "import 'package:share_plus/share_plus.dart';\n"
+              "import '../database/database_helper.dart';\n\n"
+              "class BackupService {\n"
+              "  static Future<String> createLocalDatabaseBackup() async {\n"
+              "    final db = await DatabaseHelper.instance.database;\n"
+              "    final dir = await getApplicationDocumentsDirectory();\n"
+              "    final backupPath = p.join(dir.path, 'nebras_backup_${DateTime.now().millisecondsSinceEpoch}.db');\n"
+              "    await File(db.path).copy(backupPath);\n"
+              "    return backupPath;\n"
+              "  }\n\n"
+              "  static Future<String> createLocalBackup() => createLocalDatabaseBackup();\n\n"
+              "  static Future<void> exportAndShareBackup() async {\n"
+              "    final path = await createLocalDatabaseBackup();\n"
+              "    if (path.isNotEmpty) {\n"
+              "      await Share.shareXFiles([XFile(path)], text: 'نسخة احتياطية - نظام نبراس SofT POS');\n"
+              "    }\n"
+              "  }\n\n"
+              "  static Future<String> exportJsonSnapshot() async {\n"
+              "    final db = await DatabaseHelper.instance.database;\n"
+              "    final dir = await getApplicationDocumentsDirectory();\n"
+              "    final tables = ['products', 'customers', 'sales', 'settings'];\n"
+              "    final snap = <String, dynamic>{};\n"
+              "    for (final t in tables) {\n"
+              "      try { snap[t] = await db.query(t); } catch (_) {}\n"
+              "    }\n"
+              "    final out = File(p.join(dir.path, 'nebras_snapshot_${DateTime.now().millisecondsSinceEpoch}.json'));\n"
+              "    await out.writeAsString(jsonEncode(snap));\n"
+              "    return out.path;\n"
+              "  }\n\n"
+              "  static Future<bool> restoreDatabaseFromFile() async {\n"
+              "    final res = await FilePicker.platform.pickFiles();\n"
+              "    if (res == null || res.files.single.path == null) return false;\n"
+              "    final db = await DatabaseHelper.instance.database;\n"
+              "    await File(res.files.single.path!).copy(db.path);\n"
+              "    return true;\n"
+              "  }\n"
+              "}\n"
+          )
           for b_dir in ["lib/core/services", "lib/core/sync"]:
               d = pathlib.Path(b_dir)
               if d.exists():
-                  b_file = d / "backup_service.dart"
-                  if not b_file.exists():
-                      b_file.write_text(
-                          "import 'dart:io';\n"
-                          "import 'package:path/path.dart' as p;\n"
-                          "import 'package:path_provider/path_provider.dart';\n\n"
-                          "class BackupService {\n"
-                          "  static Future<String> createLocalBackup() async {\n"
-                          "    final dir = await getApplicationDocumentsDirectory();\n"
-                          "    final dbFile = File(p.join(dir.path, 'nebras_pos.db'));\n"
-                          "    if (!await dbFile.exists()) return '';\n"
-                          "    final backupPath = p.join(dir.path, 'backup_${DateTime.now().millisecondsSinceEpoch}.db');\n"
-                          "    await dbFile.copy(backupPath);\n"
-                          "    return backupPath;\n"
-                          "  }\n"
-                          "}\n",
-                          encoding="utf-8",
-                      )
-                  break
+                  (d / "backup_service.dart").write_text(backup_code, encoding="utf-8")
 
-          modern_files = {
-              "distributor_activation_service.dart",
-              "deep_link_handler.dart",
-              "unified_activation_screen.dart",
-              "home_dashboard_screen.dart",
-              "inventory_screen.dart",
-              "pos_screen.dart",
-              "main.dart",
-              "backup_service.dart",
-          }
+          bas = pathlib.Path("lib/features/settings/backup_and_settings_screen.dart")
+          if bas.exists():
+              b_text = bas.read_text(encoding="utf-8")
+              if "WalletConfigHelper" in b_text and "class WalletConfigHelper" not in b_text:
+                  b_text += (
+                      "\nclass WalletConfigHelper {\n"
+                      "  static String get defaultProvider => 'جوالي / ون كاش / كريمي';\n"
+                      "  static List<String> get supportedWallets => ['جوالي', 'ون كاش', 'كريمي', 'فلوسك', 'محفظتي'];\n"
+                      "}\n"
+                  )
+              b_text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", b_text)
+              bas.write_text(b_text, encoding="utf-8")
 
           for path in pathlib.Path("lib").rglob("*.dart"):
+              if path.name == "backup_service.dart":
+                  continue
               text = path.read_text(encoding="utf-8")
 
               if path.name == "sector_and_activation_db.dart":
+                  text = re.sub(r"List" + GT + r"+\s+get\s+fields\s*=>", f"List{LT}{map_str}{GT} get fields =>", text)
                   text = re.sub(r"Future[^\n]*?(\s+getProductAttributes\b)", f"Future{LT}{map_dyn}{GT}\\1", text)
                   text = re.sub(r"Future[^\n]*?(\s+getPendingSyncTasks\b)", f"{fut_list_map}\\1", text)
                   text = re.sub(r"return rows\.map\([^\n]+;", f"return rows.map((e) => {map_dyn}.from(e)).toList();", text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
+              if path.name == "distributor_activation_service.dart":
+                  text = re.sub(r"static\s+Map" + GT + r"+\s+get\s+_supabaseHeaders\s*=>", f"static {map_str} get _supabaseHeaders =>", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+_sendJsonRequest\s*\(", f"static Future{LT}{map_dyn}{GT} _sendJsonRequest(", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+headers,", f"{map_str}? headers,", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+body,", f"{map_dyn}? body,", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+processPendingSyncQueue\b", f"static Future{LT}void{GT} processPendingSyncQueue", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+_registerClientInSupabase\b", f"static Future{LT}void{GT} _registerClientInSupabase", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+sendInstantNotification\b", f"static Future{LT}void{GT} sendInstantNotification", text)
+                  text = re.sub(r"static\s+Future" + GT + r"+\s+_saveLocalActivationState\b", f"static Future{LT}void{GT} _saveLocalActivationState", text)
+                  text = re.sub(r"final\s+List" + GT + r"+\s+(\w+)\s*=", f"final List{LT}dynamic{GT} \\1 =", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", f"List{LT}dynamic{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
+              if path.name == "unified_activation_screen.dart":
+                  text = re.sub(r"final\s+List" + GT + r"+\s+_countryCodes\s*=", f"final List{LT}{map_str}{GT} _countryCodes =", text)
+                  text = re.sub(r"static\s+const\s+List" + GT + r"+\s+_countryCodes\s*=", f"static const List{LT}{map_str}{GT} _countryCodes =", text)
+                  text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
+                  text = re.sub(r"DropdownMenuItem" + GT + r"+", f"DropdownMenuItem{LT}String{GT}", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, String{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
               if path.name == "sector_inventory_service.dart":
                   text = re.sub(r"Future[^\n]*?(\s+getProductsWithSectorAttributes\b)", f"{fut_list_map}\\1", text)
+                  text = re.sub(r"final\s+List" + GT + r"+\s+rows\s*=", f"final {list_map} rows =", text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
@@ -333,6 +462,8 @@ jobs:
                       f"final {map_dyn} existing = await SectorAndActivationDb.getProductAttributes",
                       text,
                   )
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
@@ -342,6 +473,11 @@ jobs:
                   text = re.sub(r"List[^\n]*?(\s+_serials\s*=)", f"{list_map}\\1", text)
                   text = re.sub(r"List[^\n]*?(\s+_distributors\s*=)", f"{list_map}\\1", text)
                   text = re.sub(r"List[^\n]*?(\s+_clients\s*=)", f"{list_map}\\1", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+body", f"{map_dyn}? body", text)
+                  text = re.sub(r"\.from\(", f"{list_map}.from(", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
                   path.write_text(text, encoding="utf-8")
                   continue
 
@@ -350,17 +486,14 @@ jobs:
                   text = re.sub(r"static\s+Future[^\n]*?(\s+_getStoreHeaderInfo\b)", f"static Future{LT}{map_str}{GT}\\1", text)
                   text = re.sub(r"final\s+map\s*=\s*[^;]*\{\};", f"final map = {LT}String, String{GT}{{}};", text)
                   text = re.sub(r"final\s+lines\s*=\s*[^;]*\[\];", f"final lines = {LT}String{GT}[];", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
                   path.write_text(text, encoding="utf-8")
-                  continue
-
-              if path.name in modern_files:
                   continue
 
               if path.name == "supabase_sync.dart":
                   text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_str}?{GT}", text)
                   text = re.sub(r"Future\.wait" + GT + r"+", "Future.wait", text)
-              if path.name == "backup_and_settings_screen.dart":
-                  text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
 
               text = re.sub(r"Future" + LT + r"List" + LT + r"Map" + GT + r"+", fut_list_map, text)
               text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
