@@ -19,7 +19,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Repair stripped Dart generics and generate backup_service.dart
+      - name: Repair Dart types and generate backup_service.dart
         run: |
           python3 -c '
           import pathlib, re
@@ -104,20 +104,46 @@ jobs:
           """.replace("__LT__", LT).replace("__GT__", GT)
               backup_path.write_text(code, encoding="utf-8")
 
-          map_type = f"Map{LT}String, dynamic{GT}"
-          str_map_type = f"Map{LT}String, String{GT}"
+          map_dyn = f"Map{LT}String, dynamic{GT}"
+          map_str = f"Map{LT}String, String{GT}"
+          map_dbl = f"Map{LT}String, double{GT}"
+          list_map = f"List{LT}{map_dyn}{GT}"
+          fut_list_map = f"Future{LT}{list_map}{GT}"
 
           for path in pathlib.Path("lib").rglob("*.dart"):
               text = path.read_text(encoding="utf-8")
               if path.name == "supabase_sync.dart":
-                  text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{str_map_type}?{GT}", text)
+                  text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_str}?{GT}", text)
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
-              text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_type}?{GT}", text)
-              text = re.sub(r"Future" + GT + r"+", f"Future{LT}List{LT}{map_type}{GT}{GT}", text)
-              text = re.sub(r"\bList" + GT + r"+", f"List{LT}{map_type}{GT}", text)
-              text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_type}{GT}", text)
-              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_type}{GT}[]", text)
+
+              # إصلاح نقص القوس الثالث في Future<List>>
+              text = re.sub(
+                  r"Future" + LT + r"List" + LT + r"Map" + LT + r"String, dynamic" + GT + GT + r"(?!" + GT + r")",
+                  fut_list_map,
+                  text
+              )
+
+              text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
+              text = re.sub(r"Future" + GT + r"+", fut_list_map, text)
+              text = re.sub(r"\bList" + GT + r"+", list_map, text)
+              text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+              text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
+              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_dyn}{GT}[]", text)
+              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+
+              # تصحيح أنواع الإرجاع الخاصة بدوال الإعدادات والملخصات المالية
+              text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getSettingsMap\b)", f"Future{LT}{map_str}{GT}\\1", text)
+              text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getFinancialSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
+              text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getProfitAndLossSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
+
+              if path.name == "reporting_service.dart":
+                  lines = text.splitlines()
+                  for i, line in enumerate(lines):
+                      if fut_list_map in line and "getTrialBalance" not in line and i != 9 and i != 115:
+                          lines[i] = line.replace(fut_list_map, f"Future{LT}{map_dbl}{GT}")
+                  text = "\n".join(lines) + "\n"
+
               for w in ["DropdownButtonFormField", "DropdownMenuItem", "PopupMenuItem", "showDialog", "ValueListenableBuilder", "FutureBuilder", "StreamBuilder"]:
                   text = re.sub(r"\b" + w + GT + r"+", w, text)
               text = re.sub(r"\.push" + GT + r"+\(", ".push(", text)
@@ -220,7 +246,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Repair stripped Dart generics and generate backup_service.dart
+      - name: Repair Dart types and generate backup_service.dart
         shell: pwsh
         run: |
           python -c '
@@ -306,20 +332,46 @@ jobs:
           """.replace("__LT__", LT).replace("__GT__", GT)
               backup_path.write_text(code, encoding="utf-8")
 
-          map_type = f"Map{LT}String, dynamic{GT}"
-          str_map_type = f"Map{LT}String, String{GT}"
+          map_dyn = f"Map{LT}String, dynamic{GT}"
+          map_str = f"Map{LT}String, String{GT}"
+          map_dbl = f"Map{LT}String, double{GT}"
+          list_map = f"List{LT}{map_dyn}{GT}"
+          fut_list_map = f"Future{LT}{list_map}{GT}"
 
           for path in pathlib.Path("lib").rglob("*.dart"):
               text = path.read_text(encoding="utf-8")
               if path.name == "supabase_sync.dart":
-                  text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{str_map_type}?{GT}", text)
+                  text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_str}?{GT}", text)
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
-              text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_type}?{GT}", text)
-              text = re.sub(r"Future" + GT + r"+", f"Future{LT}List{LT}{map_type}{GT}{GT}", text)
-              text = re.sub(r"\bList" + GT + r"+", f"List{LT}{map_type}{GT}", text)
-              text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_type}{GT}", text)
-              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_type}{GT}[]", text)
+
+              # إصلاح نقص القوس الثالث في Future<List>>
+              text = re.sub(
+                  r"Future" + LT + r"List" + LT + r"Map" + LT + r"String, dynamic" + GT + GT + r"(?!" + GT + r")",
+                  fut_list_map,
+                  text
+              )
+
+              text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
+              text = re.sub(r"Future" + GT + r"+", fut_list_map, text)
+              text = re.sub(r"\bList" + GT + r"+", list_map, text)
+              text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+              text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
+              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_dyn}{GT}[]", text)
+              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+
+              # تصحيح أنواع الإرجاع الخاصة بدوال الإعدادات والملخصات المالية
+              text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getSettingsMap\b)", f"Future{LT}{map_str}{GT}\\1", text)
+              text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getFinancialSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
+              text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getProfitAndLossSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
+
+              if path.name == "reporting_service.dart":
+                  lines = text.splitlines()
+                  for i, line in enumerate(lines):
+                      if fut_list_map in line and "getTrialBalance" not in line and i != 9 and i != 115:
+                          lines[i] = line.replace(fut_list_map, f"Future{LT}{map_dbl}{GT}")
+                  text = "\n".join(lines) + "\n"
+
               for w in ["DropdownButtonFormField", "DropdownMenuItem", "PopupMenuItem", "showDialog", "ValueListenableBuilder", "FutureBuilder", "StreamBuilder"]:
                   text = re.sub(r"\b" + w + GT + r"+", w, text)
               text = re.sub(r"\.push" + GT + r"+\(", ".push(", text)
