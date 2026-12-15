@@ -1,12 +1,17 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:sqflite/sqflite.dart';
 
 import '../../core/constants/app_constants.dart';
 import '../../core/database/database_helper.dart';
-import '../../core/hardware/barcode_scanner_screen.dart';
-import '../../core/navigation/erp_routes.dart';
-import '../../role_manager.dart';
-import '../../role_password_service.dart';
+import '../../core/database/sector_and_activation_db.dart';
+import '../../core/database/sector_inventory_service.dart';
+import '../../core/sync/distributor_activation_service.dart';
 import '../../supabase_sync.dart';
+import '../admin/admin_licensing_panel_screen.dart';
+import '../inventory/inventory_screen.dart';
+import '../pos/pos_screen.dart';
 
 class HomeDashboardScreen extends StatefulWidget {
   const HomeDashboardScreen({super.key});
@@ -16,13 +21,23 @@ class HomeDashboardScreen extends StatefulWidget {
 }
 
 class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
-  bool _loading = true;
-  String _storeName = AppConstants.developerName;
-  String _currency = 'ريال';
-  int _lowStockCount = 0;
+  bool _isLoading = true;
+  bool _isSyncing = false;
 
-  Map<String, double> _todaySummary = {};
-  Map<String, double> _overallSummary = {};
+  BusinessSector _activeSector = BusinessSector.retail;
+  String _ownerName = 'نبراس SofT';
+  String _activationRole = 'client'; // client أو distributor
+  String _agentName = '';
+  String _agentAccountNo = '';
+  String _agentCode = '';
+  String _deviceHwid = '';
+  bool _isVerifiedOnline = false;
+
+  int _pendingSyncCount = 0;
+  int _totalProducts = 0;
+  int _lowStockCount = 0;
+  int _expiryAlertsCount = 0;
+  double _todaySales = 0.0;
 
   @override
   void initState() {
@@ -31,524 +46,565 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
   }
 
   Future<void> _loadDashboardData() async {
-    setState(() => _loading = true);
+    setState(() => _isLoading = true);
+
     try {
-      final settings = await DatabaseHelper.instance.getSettingsMap();
-      final todayPrefix = DateTime.now().toIso8601String().split('T').first;
-      final todaySum = await DatabaseHelper.instance
-          .getFinancialSummary(datePrefix: todayPrefix);
-      final overallSum = await DatabaseHelper.instance.getFinancialSummary();
-      final products = await DatabaseHelper.instance.queryAllProducts();
+      await SectorAndActivationDb.ensureTablesInitialized();
+      final db = await DatabaseHelper.instance.database;
 
-      final lowCount = products.where((p) {
-        final stock = (p['stock_quantity'] as num?)?.toDouble() ?? 0.0;
-        final minStock = (p['min_stock'] as num?)?.toDouble() ?? 2.0;
-        return stock <= minStock;
-      }).length;
+      // 1. جلب بيانات الترخيص والوكيل والنشاط من جدول settings
+      final settingsRows = await db.query('settings');
+      final settingsMap = <String, String>{};
+      for (final row in settingsRows) {
+        final k = row['key']?.toString() ?? '';
+        final v = row['value']?.toString() ?? '';
+        if (k.isNotEmpty) settingsMap[k] = v;
+      }
 
-      if (!mounted) return;
-      setState(() {
-        _storeName = (settings['store_name'] ?? AppConstants.developerName).trim();
-        _currency = (settings['currency_symbol'] ?? 'ريال').trim();
-        _todaySummary = todaySum;
-        _overallSummary = overallSum;
-        _lowStockCount = lowCount;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _openAndRefresh(Future<void> Function(BuildContext) routeFn) async {
-    await routeFn(context);
-    if (mounted) {
-      await _loadDashboardData();
-    }
-  }
-
-  Future<void> _quickPriceCheckByBarcode() async {
-    final code = await Navigator.of(context).push<String>(
-      MaterialPageRoute(
-        builder: (_) => const BarcodeScannerScreen(title: 'فحص سعر منتج بالباركود'),
-      ),
-    );
-    if (code == null || code.trim().isEmpty || !mounted) return;
-
-    final product = await DatabaseHelper.instance.findProductByBarcode(code.trim());
-    if (!mounted) return;
-
-    if (product == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('لم يتم العثور على منتج بالباركود: $code')),
+      final sector = BusinessSectorExt.fromCode(
+        settingsMap['active_sector'] ?? 'retail',
       );
-      return;
+      final hwid = settingsMap['device_hwid'] ??
+          await SectorAndActivationDb.getDeviceHardwareId();
+
+      // 2. فحص العمليات المعلقة في طابور المزامنة sync_queue
+      final pendingTasks = await SectorAndActivationDb.getPendingSyncTasks();
+
+      // 3. إحصائيات المخزون وتنبيهات الصلاحية والنواقص
+      final products =
+          await SectorInventoryService.getProductsWithSectorAttributes();
+      int lowStock = 0;
+      int expiryAlerts = 0;
+
+      for (final p in products) {
+        final qty = double.tryParse(
+                (p['quantity'] ?? p['stock'] ?? p['qty'] ?? 0).toString()) ??
+            0.0;
+        final attrs =
+            (p['sector_attributes'] as Map<String, dynamic>?) ?? {};
+        final minAlert =
+            double.tryParse(attrs['min_stock_alert']?.toString() ?? '') ?? 5.0;
+
+        if (qty <= minAlert) lowStock++;
+
+        final expStatus = SectorInventoryService.checkExpiryStatus(attrs);
+        if (expStatus == 'expired' || expStatus == 'near_expiry') {
+          expiryAlerts++;
+        }
+      }
+
+      // 4. إجمالي مبيعات اليوم (متوافق مع مختلف أسماء الأعمدة في جدول invoices)
+      double todayTotal = 0.0;
+      try {
+        final info = await db.rawQuery('PRAGMA table_info(invoices)');
+        final cols = info.map((e) => e['name'].toString()).toSet();
+        final amountCol = cols.contains('total_amount')
+            ? 'total_amount'
+            : (cols.contains('total') ? 'total' : null);
+
+        if (amountCol != null) {
+          final todayPrefix =
+              DateTime.now().toIso8601String().substring(0, 10);
+          final res = cols.contains('created_at')
+              ? await db.rawQuery(
+                  "SELECT SUM(IFNULL($amountCol, 0)) AS s FROM invoices WHERE created_at LIKE ?",
+                  ['$todayPrefix%'],
+                )
+              : await db.rawQuery(
+                  "SELECT SUM(IFNULL($amountCol, 0)) AS s FROM invoices",
+                );
+          if (res.isNotEmpty && res.first['s'] != null) {
+            todayTotal = double.tryParse(res.first['s'].toString()) ?? 0.0;
+          }
+        }
+      } catch (_) {}
+
+      if (mounted) {
+        setState(() {
+          _activeSector = sector;
+          _ownerName = settingsMap['registered_owner_name'] ?? 'نبراس SofT';
+          _activationRole = settingsMap['activation_role'] ?? 'client';
+          _agentName = settingsMap['activated_by_agent_name'] ?? '';
+          _agentAccountNo = settingsMap['activated_agent_account_no'] ?? '';
+          _agentCode = settingsMap['activated_agent_code'] ?? '';
+          _deviceHwid = hwid;
+          _isVerifiedOnline =
+              settingsMap['activation_verified_online'] == 'true';
+          _pendingSyncCount = pendingTasks.length;
+          _totalProducts = products.length;
+          _lowStockCount = lowStock;
+          _expiryAlertsCount = expiryAlerts;
+          _todaySales = todayTotal;
+          _isLoading = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
 
-    final sale = (product['sale_price'] as num?)?.toDouble() ?? 0.0;
-    final wholesale = (product['wholesale_price'] as num?)?.toDouble() ?? 0.0;
-    final stock = (product['stock_quantity'] as num?)?.toDouble() ?? 0.0;
+  Future<void> _syncEverythingNow() async {
+    if (_isSyncing) return;
+    setState(() => _isSyncing = true);
 
+    try {
+      await DistributorActivationService.processPendingSyncQueue();
+      await SupabaseSyncService.syncNow();
+      await _loadDashboardData();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تمت المزامنة السحابية وتحديث حالة التفعيل بنجاح'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('تعذر الاتصال بالإنترنت حالياً: $e'),
+            backgroundColor: Colors.orange.shade800,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSyncing = false);
+    }
+  }
+
+  void _openAdminPanel() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const AdminLicensingPanelScreen(),
+      ),
+    ).then((_) => _loadDashboardData());
+  }
+
+  Future<void> _showSwitchSectorDialog() async {
     await showDialog<void>(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: Text((product['name'] ?? '').toString()),
+          title: const Text('تخصيص النظام حسب النشاط التجاري'),
           content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: BusinessSector.values.map((sector) {
+              final isSelected = sector == _activeSector;
+              return ListTile(
+                leading: Icon(
+                  isSelected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_off,
+                  color: AppConstants.primaryBlue,
+                ),
+                title: Text(
+                  sector.arabicTitle,
+                  style: TextStyle(
+                    fontWeight:
+                        isSelected ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
+                onTap: () async {
+                  await SectorAndActivationDb.applySectorConfiguration(sector);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  await _loadDashboardData();
+                },
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showLicenseDetailsSheet() {
+    final deepLink = DistributorActivationService.buildDeepLink(_agentCode);
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('الباركود: ${product['barcode'] ?? '-'}'),
-              const SizedBox(height: 8),
-              Text(
-                'سعر البيع: ${sale.toStringAsFixed(2)} $_currency',
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: AppConstants.primaryBlue,
-                ),
+              Row(
+                children: [
+                  Icon(Icons.verified_user_rounded,
+                      color: AppConstants.primaryBlue, size: 28),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'بيانات الترخيص والوكيل المعتمد',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ],
               ),
-              if (wholesale > 0)
-                Text('سعر الجملة: ${wholesale.toStringAsFixed(2)} $_currency'),
-              const SizedBox(height: 6),
-              Text('الكمية المتوفرة بالمخزن: ${stock.toInt()}'),
+              const Divider(height: 20),
+              _infoRow('اسم المنشأة / الحساب:', _ownerName),
+              _infoRow('نوع الحساب:',
+                  _activationRole == 'distributor' ? 'وكيل / موزع معتمد' : 'مستخدم (عميل)'),
+              _infoRow('النشاط المفعل:', _activeSector.arabicTitle),
+              if (_agentName.isNotEmpty)
+                _infoRow('الوكيل المسؤول:', _agentName),
+              if (_agentAccountNo.isNotEmpty)
+                _infoRow('رقم حساب الوكيل:', _agentAccountNo),
+              if (_agentCode.isNotEmpty) _infoRow('كود الموزع:', _agentCode),
+              _infoRow('معرّف الجهاز (HWID):', _deviceHwid),
+              _infoRow(
+                'حالة التوثيق السحابي:',
+                _isVerifiedOnline
+                    ? 'موثق أونلاين في Supabase'
+                    : 'بانتظار المزامنة (sync_queue: $_pendingSyncCount)',
+              ),
+              if (_activationRole == 'distributor' &&
+                  _agentCode.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.teal.shade700,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: deepLink));
+                      Navigator.pop(ctx);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                            content:
+                                Text('تم نسخ رابط التفعيل المباشر لعملائك')),
+                      );
+                    },
+                    icon: const Icon(Icons.copy),
+                    label: const Text('نسخ رابط التفعيل المباشر للعملاء'),
+                  ),
+                ),
+              ],
             ],
           ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('إغلاق'),
-            ),
-          ],
         ),
+      ),
+    );
+  }
+
+  Widget _infoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$label ',
+            style: const TextStyle(
+                fontWeight: FontWeight.bold, color: Colors.black87),
+          ),
+          Expanded(
+            child: SelectableText(
+              value,
+              style: const TextStyle(color: Colors.black54),
+            ),
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: RoleManager.isCashierMode,
-      builder: (context, isCashier, _) {
-        return Directionality(
-          textDirection: TextDirection.rtl,
-          child: Scaffold(
-            backgroundColor: AppConstants.surfaceBg,
-            appBar: AppBar(
-              backgroundColor: AppConstants.primaryBlue,
-              foregroundColor: Colors.white,
-              elevation: 0,
-              title: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    _storeName,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 17,
-                    ),
-                  ),
-                  Text(
-                    isCashier ? 'وضع الكاشير السريع' : 'لوحة الإدارة والمحاسبة',
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Color(0xFFDBEAFE),
-                    ),
-                  ),
-                ],
-              ),
-              actions: [
-                if (!isCashier)
-                  IconButton(
-                    tooltip: 'مزامنة سحابية الآن',
-                    icon: const Icon(Icons.cloud_sync_rounded),
-                    onPressed: () async {
-                      final ok = await SupabaseSyncService.syncNow();
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            ok
-                                ? 'تمت المزامنة السحابية بنجاح'
-                                : SupabaseSyncService.lastSyncStatus.value,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                IconButton(
-                  tooltip: 'تحديث البيانات',
-                  icon: const Icon(Icons.refresh_rounded),
-                  onPressed: _loadDashboardData,
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: AppConstants.surfaceBg,
+        appBar: AppBar(
+          backgroundColor: AppConstants.primaryBlue,
+          foregroundColor: Colors.white,
+          // الضغط المطوّل على اسم النظام يفتح لوحة تحكم الإدارة والتراخيص
+          title: GestureDetector(
+            onLongPress: _openAdminPanel,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  AppConstants.appName,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 18),
                 ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                  child: FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: isCashier
-                          ? AppConstants.warningAmber
-                          : Colors.white24,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                    ),
-                    onPressed: () async {
-                      if (isCashier) {
-                        await RolePasswordService.requestAdminUnlock(context);
-                      } else {
-                        await RoleManager.switchToCashier();
-                      }
-                    },
-                    icon: Icon(
-                      isCashier ? Icons.lock_open_rounded : Icons.point_of_sale,
-                      size: 18,
-                    ),
-                    label: Text(
-                      isCashier ? 'وضع المدير' : 'وضع الكاشير',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
+                Text(
+                  _activeSector.arabicTitle,
+                  style: const TextStyle(fontSize: 12, color: Colors.white70),
                 ),
               ],
             ),
-            body: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : RefreshIndicator(
-                    onRefresh: _loadDashboardData,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final isWide = constraints.maxWidth >= 820;
-                        return SingleChildScrollView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.all(16),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 1200),
-                              child: isCashier
-                                  ? _buildCashierView(isWide)
-                                  : _buildAdminView(isWide),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
           ),
-        );
-      },
+          actions: [
+            IconButton(
+              icon: _isSyncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : Badge(
+                      isLabelVisible: _pendingSyncCount > 0,
+                      label: Text('$_pendingSyncCount'),
+                      child: const Icon(Icons.cloud_sync_rounded),
+                    ),
+              tooltip: 'مزامنة السحابة وطابور الانتظار',
+              onPressed: _syncEverythingNow,
+            ),
+            IconButton(
+              icon: const Icon(Icons.verified_user_outlined),
+              tooltip: 'بيانات الترخيص والوكيل',
+              onPressed: _showLicenseDetailsSheet,
+            ),
+          ],
+        ),
+        body: _isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : RefreshIndicator(
+                onRefresh: _loadDashboardData,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _buildWelcomeAndAgentBanner(),
+                    const SizedBox(height: 14),
+                    _buildKpiGrid(),
+                    const SizedBox(height: 18),
+                    const Text(
+                      'الأقسام والعمليات الرئيسية',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildNavigationGrid(context),
+                  ],
+                ),
+              ),
+      ),
     );
   }
 
-  // ===========================================================================
-  // واجهة الكاشير المبسطة والآمنة
-  // ===========================================================================
-  Widget _buildCashierView(bool isWide) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [AppConstants.primaryBlue, AppConstants.accentTeal],
-              begin: Alignment.topRight,
-              end: Alignment.bottomLeft,
-            ),
-            borderRadius: BorderRadius.circular(18),
+  Widget _buildWelcomeAndAgentBanner() {
+    final isDistributor = _activationRole == 'distributor';
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppConstants.primaryBlue,
+            AppConstants.primaryBlue.withValues(alpha: 0.85),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(18),
+        boxShadow: [
+          BoxShadow(
+            color: AppConstants.primaryBlue.withValues(alpha: 0.25),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
           ),
-          child: const Row(
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Icon(Icons.point_of_sale_rounded, color: Colors.white, size: 40),
-              SizedBox(width: 14),
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: Colors.white24,
+                child: Icon(
+                  isDistributor ? Icons.badge_rounded : Icons.store_rounded,
+                  color: Colors.white,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'أهلاً بك في شاشة الكاشير',
-                      style: TextStyle(
+                      'مرحباً، $_ownerName',
+                      style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 18,
+                        fontSize: 17,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
-                    SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
-                      'ابدأ البيع المباشر، امسح الباركود، أو استعرض فواتير اليوم.',
-                      style: TextStyle(color: Color(0xFFE0F2FE), fontSize: 13),
+                      isDistributor
+                          ? 'وكيل معتمد | رقم الحساب: $_agentAccountNo'
+                          : (_agentName.isNotEmpty
+                              ? 'مفعّل عبر الوكيل: $_agentName'
+                              : 'نسخة مرخصة - ${_activeSector.arabicTitle}'),
+                      style:
+                          const TextStyle(color: Colors.white70, fontSize: 12),
                     ),
                   ],
                 ),
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 18),
-        GridView.count(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: isWide ? 3 : 1,
-          mainAxisSpacing: 14,
-          crossAxisSpacing: 14,
-          childAspectRatio: isWide ? 1.5 : 2.7,
-          children: [
-            _buildModuleCard(
-              title: 'نقطة البيع (POS)',
-              subtitle: 'إصدار فواتير مبيعات وطباعة الإيصالات',
-              icon: Icons.shopping_cart_checkout_rounded,
-              color: AppConstants.primaryBlue,
-              onTap: () => _openAndRefresh(ErpRoutes.openPos),
-            ),
-            _buildModuleCard(
-              title: 'فحص سعر بالباركود',
-              subtitle: 'كشف السعر والكمية بالكاميرا أو القارئ',
-              icon: Icons.qr_code_scanner_rounded,
-              color: AppConstants.accentTeal,
-              onTap: _quickPriceCheckByBarcode,
-            ),
-            _buildModuleCard(
-              title: 'سجل الفواتير',
-              subtitle: 'استعراض وإعادة طباعة الفواتير السابقة',
-              icon: Icons.receipt_long_rounded,
-              color: const Color(0xFF4F46E5),
-              onTap: () => _openAndRefresh(ErpRoutes.openInvoicesHistory),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  // ===========================================================================
-  // واجهة المدير المحاسبي الشاملة
-  // ===========================================================================
-  Widget _buildAdminView(bool isWide) {
-    final todaySales = _todaySummary['salesTotal'] ?? 0.0;
-    final todayProfit = _todaySummary['netProfit'] ?? 0.0;
-    final cashBal = _overallSummary['cashBalance'] ?? 0.0;
-    final walletBal = _overallSummary['walletBalance'] ?? 0.0;
-    final custDebt = _overallSummary['customersDebt'] ?? 0.0;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // شريط حالة المزامنة السحابية
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFE5E7EB)),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.cloud_done_outlined,
-                  color: AppConstants.accentTeal, size: 20),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ValueListenableBuilder<String>(
-                  valueListenable: SupabaseSyncService.lastSyncStatus,
-                  builder: (_, status, __) => Text(
-                    'حالة السحابة: $status',
+          if (isDistributor && _agentCode.isNotEmpty) ...[
+            const Divider(color: Colors.white24, height: 22),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'كود التفعيل لعملائك: $_agentCode',
                     style: const TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppConstants.darkText,
+                      color: Colors.amberAccent,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'monospace',
                     ),
                   ),
                 ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  await SupabaseSyncService.syncNow();
-                },
-                icon: const Icon(Icons.sync, size: 17),
-                label: const Text('مزامنة', style: TextStyle(fontSize: 12)),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // بطاقات المؤشرات المالية الحية (KPIs)
-        GridView.count(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: isWide ? 3 : 2,
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: isWide ? 2.4 : 1.75,
-          children: [
-            _buildKpiCard(
-              title: 'مبيعات اليوم',
-              value: '${todaySales.toStringAsFixed(1)} $_currency',
-              icon: Icons.point_of_sale,
-              color: AppConstants.primaryBlue,
-            ),
-            _buildKpiCard(
-              title: 'صافي ربح اليوم',
-              value: '${todayProfit.toStringAsFixed(1)} $_currency',
-              icon: Icons.trending_up_rounded,
-              color: todayProfit >= 0
-                  ? AppConstants.successGreen
-                  : AppConstants.dangerRed,
-            ),
-            _buildKpiCard(
-              title: 'رصيد الصندوق (كاش)',
-              value: '${cashBal.toStringAsFixed(1)} $_currency',
-              icon: Icons.account_balance_wallet_outlined,
-              color: const Color(0xFF0284C7),
-            ),
-            _buildKpiCard(
-              title: 'رصيد المحافظ الإلكترونية',
-              value: '${walletBal.toStringAsFixed(1)} $_currency',
-              icon: Icons.qr_code_2_rounded,
-              color: AppConstants.accentTeal,
-            ),
-            _buildKpiCard(
-              title: 'ديون العملاء لنا',
-              value: '${custDebt.toStringAsFixed(1)} $_currency',
-              icon: Icons.people_alt_outlined,
-              color: const Color(0xFF7C3AED),
-            ),
-            _buildKpiCard(
-              title: 'تنبيه نواقص المخزون',
-              value: '$_lowStockCount صنف',
-              icon: Icons.warning_amber_rounded,
-              color: _lowStockCount > 0
-                  ? AppConstants.warningAmber
-                  : AppConstants.successGreen,
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: AppConstants.primaryBlue,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  ),
+                  onPressed: () {
+                    final link =
+                        DistributorActivationService.buildDeepLink(_agentCode);
+                    Clipboard.setData(ClipboardData(text: link));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                          content: Text('تم نسخ رابط التفعيل المباشر')),
+                    );
+                  },
+                  icon: const Icon(Icons.copy, size: 16),
+                  label: const Text('نسخ الرابط',
+                      style: TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              ],
             ),
           ],
-        ),
-        const SizedBox(height: 18),
-
-        const Text(
-          'الأقسام والوحدات المحاسبية',
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: AppConstants.darkText,
-          ),
-        ),
-        const SizedBox(height: 10),
-
-        // شبكة وحدات النظام المحاسبي ونقاط البيع
-        GridView.count(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: isWide ? 4 : 2,
-          mainAxisSpacing: 12,
-          crossAxisSpacing: 12,
-          childAspectRatio: isWide ? 1.35 : 1.18,
-          children: [
-            _buildModuleCard(
-              title: 'نقطة البيع (POS)',
-              subtitle: 'كاش، آجل، محافظ وطباعة',
-              icon: Icons.shopping_cart_checkout_rounded,
-              color: AppConstants.primaryBlue,
-              onTap: () => _openAndRefresh(ErpRoutes.openPos),
-            ),
-            _buildModuleCard(
-              title: 'المشتريات والتوريد',
-              subtitle: 'فواتير الشراء وتحديث التكلفة',
-              icon: Icons.local_shipping_outlined,
-              color: const Color(0xFF0369A1),
-              onTap: () => _openAndRefresh(ErpRoutes.openPurchases),
-            ),
-            _buildModuleCard(
-              title: 'إدارة المخزون',
-              subtitle: 'الأصناف، الجرد والأسعار',
-              icon: Icons.inventory_2_outlined,
-              color: AppConstants.accentTeal,
-              badge: _lowStockCount > 0 ? '$_lowStockCount' : null,
-              onTap: () => _openAndRefresh(ErpRoutes.openInventory),
-            ),
-            _buildModuleCard(
-              title: 'ملصقات الباركود',
-              subtitle: 'تصميم وطباعة الباركود',
-              icon: Icons.qr_code_rounded,
-              color: const Color(0xFF334155),
-              onTap: () => _openAndRefresh(ErpRoutes.openBarcodePrinter),
-            ),
-            _buildModuleCard(
-              title: 'سجل الفواتير',
-              subtitle: 'المبيعات والمشتريات السابقة',
-              icon: Icons.receipt_long_outlined,
-              color: const Color(0xFF4F46E5),
-              onTap: () => _openAndRefresh(ErpRoutes.openInvoicesHistory),
-            ),
-            _buildModuleCard(
-              title: 'العملاء والموردون',
-              subtitle: 'كشوف الحسابات والتحصيل',
-              icon: Icons.groups_outlined,
-              color: const Color(0xFF7C3AED),
-              onTap: () => _openAndRefresh(ErpRoutes.openContacts),
-            ),
-            _buildModuleCard(
-              title: 'الصندوق والمصروفات',
-              subtitle: 'حركات الكاش والمحافظ',
-              icon: Icons.payments_outlined,
-              color: AppConstants.successGreen,
-              onTap: () => _openAndRefresh(ErpRoutes.openCashbox),
-            ),
-            _buildModuleCard(
-              title: 'السندات المالية',
-              subtitle: 'سندات القبض والصرف والقيود',
-              icon: Icons.request_quote_outlined,
-              color: const Color(0xFFB45309),
-              onTap: () => _openAndRefresh(ErpRoutes.openVouchers),
-            ),
-            _buildModuleCard(
-              title: 'التقارير المحاسبية',
-              subtitle: 'ميزان المراجعة والأرباح',
-              icon: Icons.bar_chart_rounded,
-              color: const Color(0xFFBE123C),
-              onTap: () => _openAndRefresh(ErpRoutes.openReports),
-            ),
-            _buildModuleCard(
-              title: 'الإعدادات والنسخ',
-              subtitle: 'النسخ الاحتياطي، السحابة والصلاحيات',
-              icon: Icons.settings_outlined,
-              color: const Color(0xFF475569),
-              onTap: () => _openAndRefresh(ErpRoutes.openSettings),
+          if (_pendingSyncCount > 0) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade700,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.sync_problem, color: Colors.white, size: 18),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'يوجد $_pendingSyncCount طلب تفعيل في انتظار الإنترنت (sync_queue)',
+                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _syncEverythingNow,
+                    child: const Text('مزامنة الآن',
+                        style: TextStyle(
+                            color: Colors.white, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
             ),
           ],
-        ),
-        const SizedBox(height: 70),
-      ],
+        ],
+      ),
     );
   }
 
-  Widget _buildKpiCard({
+  Widget _buildKpiGrid() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = constraints.maxWidth >= 700;
+        final cards = [
+          _kpiCard(
+            title: 'مبيعات اليوم',
+            value: _todaySales.toStringAsFixed(2),
+            icon: Icons.point_of_sale_rounded,
+            color: Colors.green.shade700,
+          ),
+          _kpiCard(
+            title: 'إجمالي الأصناف',
+            value: '$_totalProducts',
+            icon: Icons.inventory_2_rounded,
+            color: AppConstants.primaryBlue,
+          ),
+          _kpiCard(
+            title: 'نواقص المخزون',
+            value: '$_lowStockCount',
+            icon: Icons.warning_amber_rounded,
+            color: Colors.orange.shade800,
+          ),
+          if (_activeSector == BusinessSector.medical)
+            _kpiCard(
+              title: 'تنبيهات الصلاحية',
+              value: '$_expiryAlertsCount',
+              icon: Icons.event_busy_rounded,
+              color: Colors.red.shade700,
+            ),
+        ];
+
+        if (isWide) {
+          return Row(
+            children: cards
+                .map((c) => Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: c,
+                      ),
+                    ))
+                .toList(),
+          );
+        }
+
+        return GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 1.85,
+          children: cards,
+        );
+      },
+    );
+  }
+
+  Widget _kpiCard({
     required String title,
     required String value,
     required IconData icon,
     required Color color,
   }) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(14),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0A000000),
-            blurRadius: 6,
-            offset: Offset(0, 2),
-          ),
-        ],
+        border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(9),
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
+              color: color.withValues(alpha: 0.1),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: color, size: 22),
+            child: Icon(icon, color: color, size: 24),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -557,24 +613,17 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    color: Colors.black54,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
                   value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14,
+                    fontSize: 18,
                     fontWeight: FontWeight.bold,
                     color: color,
                   ),
+                ),
+                Text(
+                  title,
+                  style: const TextStyle(fontSize: 12, color: Colors.black87),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ],
             ),
@@ -584,88 +633,136 @@ class _HomeDashboardScreenState extends State<HomeDashboardScreen> {
     );
   }
 
-  Widget _buildModuleCard({
-    required String title,
-    required String subtitle,
-    required IconData icon,
-    required Color color,
-    required VoidCallback onTap,
-    String? badge,
-  }) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      elevation: 1,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(icon, color: color, size: 25),
-                  ),
-                  if (badge != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppConstants.dangerRed,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        badge,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: AppConstants.darkText,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    subtitle,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Colors.black54,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
+  Widget _buildNavigationGrid(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    final crossAxisCount = width >= 900 ? 4 : (width >= 600 ? 3 : 2);
+
+    final actions = [
+      _DashboardMenuItem(
+        title: 'نقطة البيع (POS)',
+        subtitle: 'إصدار فواتير وبيع سريع',
+        icon: Icons.point_of_sale_rounded,
+        color: Colors.green.shade700,
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PosScreen()),
+        ).then((_) => _loadDashboardData()),
       ),
+      _DashboardMenuItem(
+        title: 'المخزون والأصناف',
+        subtitle: 'إدارة المنتجات وحقول النشاط',
+        icon: Icons.inventory_2_rounded,
+        color: AppConstants.primaryBlue,
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const InventoryScreen()),
+        ).then((_) => _loadDashboardData()),
+      ),
+      _DashboardMenuItem(
+        title: 'تخصيص النشاط',
+        subtitle: _activeSector.arabicTitle,
+        icon: Icons.category_rounded,
+        color: Colors.teal.shade700,
+        onTap: _showSwitchSectorDialog,
+      ),
+      _DashboardMenuItem(
+        title: 'بيانات الترخيص',
+        subtitle: 'الوكيل ومعرّف الجهاز',
+        icon: Icons.verified_user_rounded,
+        color: Colors.indigo,
+        onTap: _showLicenseDetailsSheet,
+      ),
+      _DashboardMenuItem(
+        title: 'مزامنة السحابة',
+        subtitle: 'Supabase و sync_queue',
+        icon: Icons.cloud_sync_rounded,
+        color: Colors.deepOrange,
+        onTap: _syncEverythingNow,
+      ),
+      _DashboardMenuItem(
+        title: 'إدارة التراخيص',
+        subtitle: 'سيريالات الوكلاء (للمالك)',
+        icon: Icons.admin_panel_settings_rounded,
+        color: Colors.blueGrey.shade800,
+        onTap: _openAdminPanel,
+      ),
+    ];
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: actions.length,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+        childAspectRatio: 1.25,
+      ),
+      itemBuilder: (context, index) {
+        final item = actions[index];
+        return InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: item.onTap,
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.grey.shade200),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 6,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                CircleAvatar(
+                  radius: 24,
+                  backgroundColor: item.color.withValues(alpha: 0.12),
+                  child: Icon(item.icon, color: item.color, size: 26),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  item.title,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  item.subtitle,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
+}
+
+class _DashboardMenuItem {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+
+  _DashboardMenuItem({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
 }
