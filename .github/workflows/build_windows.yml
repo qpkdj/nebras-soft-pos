@@ -27,6 +27,12 @@ jobs:
           LT = chr(60)
           GT = chr(62)
 
+          pubspec = pathlib.Path("pubspec.yaml")
+          if pubspec.exists():
+              p_text = pubspec.read_text(encoding="utf-8")
+              p_text = re.sub(r"(speech_to_text\s*:\s*)[\^~]?6\.[0-9.]+", r"\1^7.0.0", p_text)
+              pubspec.write_text(p_text, encoding="utf-8")
+
           backup_path = pathlib.Path("lib/core/sync/backup_service.dart")
           if not backup_path.exists():
               backup_path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +202,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Patch legacy Android plugins (jcenter and namespace)
+      - name: Patch legacy Android plugins (jcenter, namespace, Registrar)
         run: |
           python3 -c '
           import os, pathlib, re
@@ -220,6 +226,13 @@ jobs:
                       updated = re.sub(r"\bandroid\s*\{", f"android {{\n    namespace \"{pkg}\"", updated, count=1)
                   if updated != content:
                       gradle_file.write_text(updated, encoding="utf-8")
+
+              for kt_file in hosted_dir.rglob("*.kt"):
+                  kt_text = kt_file.read_text(encoding="utf-8")
+                  if "PluginRegistry.Registrar" in kt_text:
+                      kt_text = re.sub(r"import\s+io\.flutter\.plugin\.common\.PluginRegistry\.Registrar\s*\n", "", kt_text)
+                      kt_text = re.sub(r"@JvmStatic\s+fun\s+registerWith\s*\(\s*registrar\s*:\s*Registrar\s*\)\s*\{[^}]*\}", "", kt_text, flags=re.S)
+                      kt_file.write_text(kt_text, encoding="utf-8")
           '
 
       - name: Build Release APK
@@ -251,6 +264,12 @@ jobs:
 
           LT = chr(60)
           GT = chr(62)
+
+          pubspec = pathlib.Path("pubspec.yaml")
+          if pubspec.exists():
+              p_text = pubspec.read_text(encoding="utf-8")
+              p_text = re.sub(r"(speech_to_text\s*:\s*)[\^~]?6\.[0-9.]+", r"\1^7.0.0", p_text)
+              pubspec.write_text(p_text, encoding="utf-8")
 
           backup_path = pathlib.Path("lib/core/sync/backup_service.dart")
           if not backup_path.exists():
