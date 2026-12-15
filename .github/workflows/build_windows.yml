@@ -176,9 +176,9 @@ jobs:
 
       - name: Apply custom app icon
         run: |
+          pip install --break-system-packages -q pillow || (sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil)
           python3 -c '
-          import pathlib, shutil, subprocess, sys
-          subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pillow"])
+          import pathlib, shutil
           from PIL import Image
 
           assets = pathlib.Path("assets")
@@ -443,9 +443,9 @@ jobs:
       - name: Apply custom app icon
         shell: pwsh
         run: |
+          python -m pip install -q pillow
           python -c '
-          import pathlib, subprocess, sys
-          subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "pillow"])
+          import pathlib
           from PIL import Image
 
           assets = pathlib.Path("assets")
