@@ -202,7 +202,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Patch legacy Android plugins (jcenter, namespace, Registrar)
+      - name: Patch legacy Android plugins (jcenter, namespace, compileSdk, Registrar)
         run: |
           python3 -c '
           import os, pathlib, re
@@ -213,6 +213,7 @@ jobs:
               for gradle_file in hosted_dir.rglob("android/build.gradle"):
                   content = gradle_file.read_text(encoding="utf-8")
                   updated = content.replace("jcenter()", "mavenCentral()")
+                  updated = re.sub(r"\b(compileSdk(?:Version)?)\s*=?\s*(?:2\d|3[0-4])\b", r"\1 35", updated)
                   if re.search(r"\bandroid\s*\{", updated) and "namespace" not in updated:
                       manifest = gradle_file.parent / "src/main/AndroidManifest.xml"
                       pkg = None
