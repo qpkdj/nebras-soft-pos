@@ -216,7 +216,7 @@ jobs:
                       updated = content.replace("jcenter()", "mavenCentral()")
                       updated = re.sub(
                           r"\b(compileSdk(?:Version)?)\s*(=?)\s*(?:2\d|3[0-5])\b",
-                          lambda m: f"{m.group(1)}{\" = \" if m.group(2) else \" \"}36",
+                          lambda m: m.group(1) + (" = " if m.group(2) else " ") + "36",
                           updated
                       )
                       if re.search(r"\bandroid\s*\{", updated) and "namespace" not in updated:
