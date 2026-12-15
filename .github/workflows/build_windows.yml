@@ -202,7 +202,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Patch legacy Android plugins (jcenter, namespace, compileSdk, Registrar)
+      - name: Patch legacy Android plugins (jcenter, namespace, compileSdk 36, Registrar)
         run: |
           python3 -c '
           import os, pathlib, re
@@ -210,23 +210,28 @@ jobs:
           pub_cache = pathlib.Path(os.environ.get("PUB_CACHE") or os.path.expanduser("~/.pub-cache"))
           hosted_dir = pub_cache / "hosted"
           if hosted_dir.exists():
-              for gradle_file in hosted_dir.rglob("android/build.gradle"):
-                  content = gradle_file.read_text(encoding="utf-8")
-                  updated = content.replace("jcenter()", "mavenCentral()")
-                  updated = re.sub(r"\b(compileSdk(?:Version)?)\s*=?\s*(?:2\d|3[0-4])\b", r"\1 35", updated)
-                  if re.search(r"\bandroid\s*\{", updated) and "namespace" not in updated:
-                      manifest = gradle_file.parent / "src/main/AndroidManifest.xml"
-                      pkg = None
-                      if manifest.exists():
-                          m = re.search(r"package\s*=\s*[\"\x27]([^\"\x27]+)[\"\x27]", manifest.read_text(encoding="utf-8"))
-                          if m:
-                              pkg = m.group(1)
-                      if not pkg:
-                          plugin_name = gradle_file.parent.parent.name.split("-")[0]
-                          pkg = f"com.nebras.{plugin_name}"
-                      updated = re.sub(r"\bandroid\s*\{", f"android {{\n    namespace \"{pkg}\"", updated, count=1)
-                  if updated != content:
-                      gradle_file.write_text(updated, encoding="utf-8")
+              for pattern in ["android/build.gradle", "android/build.gradle.kts"]:
+                  for gradle_file in hosted_dir.rglob(pattern):
+                      content = gradle_file.read_text(encoding="utf-8")
+                      updated = content.replace("jcenter()", "mavenCentral()")
+                      updated = re.sub(
+                          r"\b(compileSdk(?:Version)?)\s*(=?)\s*(?:2\d|3[0-5])\b",
+                          lambda m: f"{m.group(1)}{\" = \" if m.group(2) else \" \"}36",
+                          updated
+                      )
+                      if re.search(r"\bandroid\s*\{", updated) and "namespace" not in updated:
+                          manifest = gradle_file.parent / "src/main/AndroidManifest.xml"
+                          pkg = None
+                          if manifest.exists():
+                              m = re.search(r"package\s*=\s*[\"\x27]([^\"\x27]+)[\"\x27]", manifest.read_text(encoding="utf-8"))
+                              if m:
+                                  pkg = m.group(1)
+                          if not pkg:
+                              plugin_name = gradle_file.parent.parent.name.split("-")[0]
+                              pkg = f"com.nebras.{plugin_name}"
+                          updated = re.sub(r"\bandroid\s*\{", f"android {{\n    namespace \"{pkg}\"", updated, count=1)
+                      if updated != content:
+                          gradle_file.write_text(updated, encoding="utf-8")
 
               for kt_file in hosted_dir.rglob("*.kt"):
                   kt_text = kt_file.read_text(encoding="utf-8")
