@@ -202,7 +202,7 @@ jobs:
                       img.resize((px, px), Image.Resampling.LANCZOS).save(out / "ic_launcher.png")
           '
 
-      - name: Configure Android permissions (Camera, Mic, Bluetooth)
+      - name: Configure Android permissions and Deep Links
         run: |
           python3 -c '
           LT = chr(60)
@@ -223,6 +223,19 @@ jobs:
           perm_tags = "\n".join([f"    {LT}uses-permission android:name=\"{p}\"/{GT}" for p in perms])
           if "android.permission.CAMERA" not in content:
               content = content.replace(f"{LT}application", perm_tags + f"\n    {LT}application", 1)
+
+          deep_link_tags = (
+              f"\n        {LT}meta-data android:name=\"flutter_deeplinking_enabled\" android:value=\"true\" /{GT}"
+              f"\n        {LT}intent-filter{GT}"
+              f"\n            {LT}action android:name=\"android.intent.action.VIEW\" /{GT}"
+              f"\n            {LT}category android:name=\"android.intent.category.DEFAULT\" /{GT}"
+              f"\n            {LT}category android:name=\"android.intent.category.BROWSABLE\" /{GT}"
+              f"\n            {LT}data android:scheme=\"nebrassoft\" android:host=\"activate\" /{GT}"
+              f"\n        {LT}/intent-filter{GT}"
+          )
+          if "nebrassoft" not in content and f"{LT}/activity{GT}" in content:
+              content = content.replace(f"{LT}/activity{GT}", deep_link_tags + f"\n        {LT}/activity{GT}", 1)
+
           with open(path, "w", encoding="utf-8") as f:
               f.write(content)
           '
