@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:crypto/crypto.dart';
 import 'package:sqflite/sqflite.dart';
 import 'database_helper.dart';
 
@@ -85,14 +84,24 @@ extension BusinessSectorExt on BusinessSector {
 class SectorAndActivationDb {
   SectorAndActivationDb._();
 
-  /// توليد بصمة فريدة للجهاز (Windows / Android)
+  /// توليد بصمة فريدة للجهاز (Windows / Android) بدون مكتبات خارجية
   static Future<String> getDeviceHardwareId() async {
-    final raw = '${Platform.operatingSystem}_${Platform.localHostname}_${Platform.numberOfProcessors}';
-    final digest = sha256.convert(utf8.encode(raw)).toString().toUpperCase();
-    return 'NBR-${digest.substring(0, 4)}-${digest.substring(4, 8)}-${digest.substring(8, 12)}';
+    final raw = utf8.encode(
+      '${Platform.operatingSystem}_${Platform.localHostname}_${Platform.numberOfProcessors}',
+    );
+    int h1 = 0x811c9dc5;
+    int h2 = 0x1b873593;
+    for (final b in raw) {
+      h1 = ((h1 ^ b) * 0x01000193) & 0xFFFFFFFF;
+      h2 = ((h2 + b) * 0x85ebca6b) & 0xFFFFFFFF;
+    }
+    final hex =
+        '${h1.toRadixString(16).padLeft(8, '0')}${h2.toRadixString(16).padLeft(8, '0')}'
+            .toUpperCase();
+    return 'NBR-${hex.substring(0, 4)}-${hex.substring(4, 8)}-${hex.substring(8, 12)}';
   }
 
-  /// إنشاء الجداول الإضافية للقطاعات وطابور المزامنة
+  /// إنشاء الجداول الإضافية للقطاعات وطابور المزامنة عند انقطاع الإنترنت
   static Future<void> ensureTablesInitialized() async {
     final db = await DatabaseHelper.instance.database;
 
@@ -111,7 +120,7 @@ class SectorAndActivationDb {
     await db.execute('''
       CREATE TABLE IF NOT EXISTS product_sector_attributes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        product_id INTEGER NOT NULL,
+        product_id INTEGER UNIQUE NOT NULL,
         sector_code TEXT NOT NULL,
         attributes_json TEXT NOT NULL,
         updated_at TEXT NOT NULL
@@ -119,7 +128,7 @@ class SectorAndActivationDb {
     ''');
   }
 
-  /// تطبيق وتخصيص قاعدة البيانات حسب النشاط المختار
+  /// تطبيق وتخصيص قاعدة البيانات حسب النشاط التجاري المختار
   static Future<void> applySectorConfiguration(BusinessSector sector) async {
     await ensureTablesInitialized();
     final db = await DatabaseHelper.instance.database;
@@ -139,6 +148,53 @@ class SectorAndActivationDb {
     }
   }
 
+  /// جلب النشاط التجاري المفعل حالياً في النظام
+  static Future<BusinessSector> getActiveSector() async {
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.query(
+      'settings',
+      where: 'key = ?',
+      whereArgs: ['active_sector'],
+      limit: 1,
+    );
+    if (rows.isEmpty) return BusinessSector.retail;
+    return BusinessSectorExt.fromCode(rows.first['value']?.toString() ?? 'retail');
+  }
+
+  /// حفظ الحقول المخصصة لصنف معين حسب النشاط
+  static Future<void> saveProductAttributes({
+    required int productId,
+    required BusinessSector sector,
+    required Map<String, dynamic> attributes,
+  }) async {
+    await ensureTablesInitialized();
+    final db = await DatabaseHelper.instance.database;
+    await db.insert(
+      'product_sector_attributes',
+      {
+        'product_id': productId,
+        'sector_code': sector.code,
+        'attributes_json': jsonEncode(attributes),
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// قراءة الحقول المخصصة لصنف معين
+  static Future> getProductAttributes(int productId) async {
+    await ensureTablesInitialized();
+    final db = await DatabaseHelper.instance.database;
+    final rows = await db.query(
+      'product_sector_attributes',
+      where: 'product_id = ?',
+      whereArgs: [productId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return {};
+    return jsonDecode(rows.first['attributes_json'].toString()) as Map<String, dynamic>;
+  }
+
   /// إضافة طلب تفعيل أو مزامنة إلى طابور الانتظار عند انقطاع الإنترنت
   static Future<void> enqueueSyncTask({
     required String operationType,
@@ -155,6 +211,7 @@ class SectorAndActivationDb {
     });
   }
 
+  /// جلب جميع العمليات المعلقة في طابور الانتظار
   static Future<List>> getPendingSyncTasks() async {
     await ensureTablesInitialized();
     final db = await DatabaseHelper.instance.database;
@@ -166,6 +223,7 @@ class SectorAndActivationDb {
     );
   }
 
+  /// تحديث حالة العملية إلى مكتملة بعد نجاح الإرسال إلى Supabase
   static Future<void> markSyncTaskCompleted(int id) async {
     final db = await DatabaseHelper.instance.database;
     await db.update(
@@ -176,6 +234,7 @@ class SectorAndActivationDb {
     );
   }
 
+  /// تسجيل خطأ في المحاولة وزيادة عداد المحاولات
   static Future<void> updateSyncTaskError(int id, String error) async {
     final db = await DatabaseHelper.instance.database;
     await db.rawUpdate(
