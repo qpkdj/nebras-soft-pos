@@ -5,6 +5,7 @@ import '../../core/constants/app_constants.dart';
 import '../../core/database/database_helper.dart';
 import '../../core/database/sector_and_activation_db.dart';
 import '../../core/database/sector_inventory_service.dart';
+import '../../core/printing/sector_printing_service.dart';
 import 'widgets/sector_product_fields_widget.dart';
 
 class InventoryScreen extends StatefulWidget {
@@ -81,6 +82,71 @@ class _InventoryScreenState extends State<InventoryScreen> {
     return info.map((e) => e['name'].toString()).toSet();
   }
 
+  Future<void> _promptAndPrintBarcode(Map<String, dynamic> product) async {
+    final qty = _readNum(product, ['quantity', 'stock', 'qty']).toInt();
+    final copiesCtrl = TextEditingController(text: qty > 0 ? '$qty' : '1');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.qr_code_2_rounded, color: Color(0xFF0D47A1)),
+              SizedBox(width: 8),
+              Text('طباعة ملصقات الباركود'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'الصنف: ${product['name']}',
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: copiesCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'عدد الملصقات المطلوب طباعتها',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppConstants.primaryBlue,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.print_rounded, size: 18),
+              label: const Text('طباعة (50×30mm)'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final copies = int.tryParse(copiesCtrl.text.trim()) ?? 1;
+    copiesCtrl.dispose();
+
+    if (confirmed == true) {
+      await SectorPrintingService.printProductBarcodeLabels(
+        product: product,
+        copies: copies,
+      );
+    }
+  }
+
   Future<void> _openProductForm({Map<String, dynamic>? existingProduct}) async {
     final isEdit = existingProduct != null;
     final nameCtrl = TextEditingController(
@@ -136,14 +202,18 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     Row(
                       children: [
                         Icon(
-                          isEdit ? Icons.edit_note_rounded : Icons.add_box_rounded,
+                          isEdit
+                              ? Icons.edit_note_rounded
+                              : Icons.add_box_rounded,
                           color: AppConstants.primaryBlue,
                           size: 28,
                         ),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            isEdit ? 'تعديل بيانات الصنف' : 'إضافة صنف جديد للمخزون',
+                            isEdit
+                                ? 'تعديل بيانات الصنف'
+                                : 'إضافة صنف جديد للمخزون',
                             style: const TextStyle(
                               fontSize: 18,
                               fontWeight: FontWeight.bold,
@@ -234,13 +304,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         border: OutlineInputBorder(),
                       ),
                     ),
-
-                    // قسم الحقول الديناميكية حسب القطاع التجاري (صيدليات / قطع غيار / أدوات منزلية / محلات)
                     SectorDynamicFieldsSection(
                       controller: sectorFieldsCtrl,
                       editingProductId: existingProduct?['id'] as int?,
                     ),
-
                     const SizedBox(height: 14),
                     SizedBox(
                       height: 50,
@@ -308,7 +375,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             productId = await db.insert('products', data);
                           }
 
-                          // حفظ الحقول المخصصة للقطاع التجاري
                           await sectorFieldsCtrl.saveForProduct(productId);
 
                           if (ctx.mounted) Navigator.pop(ctx);
@@ -559,7 +625,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                         ],
                                       ],
                                     ),
-                                    // عرض شارات الحقول المخصصة للقطاع وتنبيه انتهاء الصلاحية
                                     SectorAttributesBadges(
                                       attributes: attrs,
                                       sector: _activeSector,
@@ -569,12 +634,21 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                       mainAxisAlignment: MainAxisAlignment.end,
                                       children: [
                                         TextButton.icon(
+                                          onPressed: () =>
+                                              _promptAndPrintBarcode(item),
+                                          icon: const Icon(
+                                              Icons.qr_code_2_rounded,
+                                              size: 18),
+                                          label: const Text('باركود'),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        TextButton.icon(
                                           onPressed: () => _openProductForm(
                                               existingProduct: item),
                                           icon: const Icon(Icons.edit, size: 18),
                                           label: const Text('تعديل'),
                                         ),
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 4),
                                         TextButton.icon(
                                           style: TextButton.styleFrom(
                                               foregroundColor: Colors.red),
