@@ -9,7 +9,12 @@ import '../../core/printing/sector_printing_service.dart';
 import 'widgets/sector_product_fields_widget.dart';
 
 class InventoryScreen extends StatefulWidget {
-  const InventoryScreen({super.key});
+  final bool openAddDialogOnStart;
+
+  const InventoryScreen({
+    super.key,
+    this.openAddDialogOnStart = false,
+  });
 
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
@@ -25,7 +30,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _loadData().then((_) {
+      if (widget.openAddDialogOnStart && mounted) {
+        _openProductForm();
+      }
+    });
   }
 
   @override
