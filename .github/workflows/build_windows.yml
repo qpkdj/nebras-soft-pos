@@ -125,7 +125,6 @@ jobs:
               text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
               text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
 
-              # إغلاق القوس الثالث الناقص في Future<List>
               text = re.sub(
                   r"Future" + LT + r"List" + LT + r"Map" + LT + r"String, dynamic" + GT + GT + r"(?!" + GT + r")",
                   fut_list_map,
@@ -194,39 +193,34 @@ jobs:
               f.write(content)
           '
 
-      - name: Fix missing namespace for legacy plugins (blue_thermal_printer)
-        run: |
-          python3 -c '
-          snippet = """
-          subprojects {
-              plugins.withId("com.android.library") {
-                  val androidExt = extensions.findByName("android")
-                  if (androidExt != null) {
-                      try {
-                          val getNamespace = androidExt.javaClass.getMethod("getNamespace")
-                          val currentNamespace = getNamespace.invoke(androidExt) as? String
-                          if (currentNamespace.isNullOrEmpty()) {
-                              val setNamespace = androidExt.javaClass.getMethod("setNamespace", String::class.java)
-                              val manifestFile = file("src/main/AndroidManifest.xml")
-                              val pkg = if (manifestFile.exists()) {
-                                  Regex("package\\\\s*=\\\\s*\\"([^\\"]+)\\"").find(manifestFile.readText())?.groupValues?.get(1)
-                              } else {
-                                  null
-                              } ?: "com.nebras.${name.replace("-", "_")}"
-                              setNamespace.invoke(androidExt, pkg)
-                          }
-                      } catch (_: Exception) {
-                      }
-                  }
-              }
-          }
-          """
-          with open("android/build.gradle.kts", "a", encoding="utf-8") as f:
-              f.write(snippet)
-          '
-
       - name: Install dependencies
         run: flutter pub get
+
+      - name: Patch legacy Android plugins (jcenter and namespace)
+        run: |
+          python3 -c '
+          import os, pathlib, re
+
+          pub_cache = pathlib.Path(os.environ.get("PUB_CACHE") or os.path.expanduser("~/.pub-cache"))
+          hosted_dir = pub_cache / "hosted"
+          if hosted_dir.exists():
+              for gradle_file in hosted_dir.rglob("android/build.gradle"):
+                  content = gradle_file.read_text(encoding="utf-8")
+                  updated = content.replace("jcenter()", "mavenCentral()")
+                  if re.search(r"\bandroid\s*\{", updated) and "namespace" not in updated:
+                      manifest = gradle_file.parent / "src/main/AndroidManifest.xml"
+                      pkg = None
+                      if manifest.exists():
+                          m = re.search(r"package\s*=\s*[\"\x27]([^\"\x27]+)[\"\x27]", manifest.read_text(encoding="utf-8"))
+                          if m:
+                              pkg = m.group(1)
+                      if not pkg:
+                          plugin_name = gradle_file.parent.parent.name.split("-")[0]
+                          pkg = f"com.nebras.{plugin_name}"
+                      updated = re.sub(r"\bandroid\s*\{", f"android {{\n    namespace \"{pkg}\"", updated, count=1)
+                  if updated != content:
+                      gradle_file.write_text(updated, encoding="utf-8")
+          '
 
       - name: Build Release APK
         run: flutter build apk --release
@@ -356,7 +350,6 @@ jobs:
               text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
               text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
 
-              # إغلاق القوس الثالث الناقص في Future<List>
               text = re.sub(
                   r"Future" + LT + r"List" + LT + r"Map" + LT + r"String, dynamic" + GT + GT + r"(?!" + GT + r")",
                   fut_list_map,
