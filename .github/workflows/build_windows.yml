@@ -27,6 +27,59 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Generate & Configure Android Runner
+        run: |
+          if [ ! -f "android/app/build.gradle" ] && [ ! -f "android/app/build.gradle.kts" ]; then
+            flutter create --platforms=android --org com.nebrassoft.pos .
+          fi
+          cat << 'EOF' > .config_android.py
+          import pathlib, re
+
+          manifest = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          if manifest.exists():
+              m_text = manifest.read_text(encoding="utf-8")
+              perms = [
+                  "android.permission.INTERNET",
+                  "android.permission.ACCESS_NETWORK_STATE",
+                  "android.permission.CAMERA",
+                  "android.permission.RECORD_AUDIO",
+                  "android.permission.BLUETOOTH",
+                  "android.permission.BLUETOOTH_ADMIN",
+                  "android.permission.BLUETOOTH_CONNECT",
+                  "android.permission.BLUETOOTH_SCAN",
+                  "android.permission.ACCESS_FINE_LOCATION",
+              ]
+              perm_tags = ""
+              for p in perms:
+                  if p not in m_text:
+                      perm_tags += f'    <uses-permission android:name="{p}"/>\n'
+              if perm_tags:
+                  m_text = m_text.replace("<application", perm_tags + "    <application", 1)
+
+              if 'android:scheme="nebrassoft"' not in m_text:
+                  deep_link_filter = (
+                      '            <intent-filter>\n'
+                      '                <action android:name="android.intent.action.VIEW"/>\n'
+                      '                <category android:name="android.intent.category.DEFAULT"/>\n'
+                      '                <category android:name="android.intent.category.BROWSABLE"/>\n'
+                      '                <data android:scheme="nebrassoft" android:host="activate"/>\n'
+                      '            </intent-filter>\n'
+                      '        </activity>'
+                  )
+                  m_text = m_text.replace("</activity>", deep_link_filter, 1)
+              manifest.write_text(m_text, encoding="utf-8")
+
+          for g_path in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
+              gp = pathlib.Path(g_path)
+              if gp.exists():
+                  g_text = gp.read_text(encoding="utf-8")
+                  g_text = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 23", g_text)
+                  g_text = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 23", g_text)
+                  gp.write_text(g_text, encoding="utf-8")
+          EOF
+          python3 .config_android.py
+          rm -f .config_android.py
+
       - name: Repair Dart types and verify services
         run: |
           cat << 'EOF' > .repair_types.py
@@ -199,7 +252,7 @@ jobs:
         run: |
           flutter config --enable-windows-desktop
           if (-not (Test-Path "windows")) {
-            flutter create --platforms=windows .
+            flutter create --platforms=windows --org com.nebrassoft.pos .
           }
 
       - name: Repair Dart types and verify services
