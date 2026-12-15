@@ -19,13 +19,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Repair Dart files and generate missing backup_service.dart
+      - name: Repair stripped Dart generics and generate backup_service.dart
         run: |
           python3 -c '
-          import pathlib
+          import pathlib, re
 
-          LT = "\x3c"
-          GT = "\x3e"
+          LT = chr(60)
+          GT = chr(62)
 
           backup_path = pathlib.Path("lib/core/sync/backup_service.dart")
           if not backup_path.exists():
@@ -110,15 +110,17 @@ jobs:
           for path in pathlib.Path("lib").rglob("*.dart"):
               text = path.read_text(encoding="utf-8")
               if path.name == "supabase_sync.dart":
-                  text = text.replace(f"Future?{GT}", f"Future{LT}{str_map_type}?{GT}")
+                  text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{str_map_type}?{GT}", text)
               if path.name == "backup_and_settings_screen.dart":
-                  text = text.replace(f"required List{GT} children", f"required List{LT}Widget{GT} children")
-              text = text.replace(f"Future{LT}List{LT}{GT}", f"Future{LT}List{LT}{map_type}{GT}{GT}")
-              text = text.replace(f"Future?{GT}", f"Future{LT}{map_type}?{GT}")
-              text = text.replace(f"Future{GT}", f"Future{LT}{map_type}{GT}")
-              text = text.replace(f"List{GT}", f"List{LT}{map_type}{GT}")
-              text = text.replace(f".cast{GT}", f".cast{LT}{map_type}{GT}")
-              text = text.replace(f"{GT}[]", f"{LT}{map_type}{GT}[]")
+                  text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
+              text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_type}?{GT}", text)
+              text = re.sub(r"Future" + GT + r"+", f"Future{LT}List{LT}{map_type}{GT}{GT}", text)
+              text = re.sub(r"\bList" + GT + r"+", f"List{LT}{map_type}{GT}", text)
+              text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_type}{GT}", text)
+              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_type}{GT}[]", text)
+              for w in ["DropdownButtonFormField", "DropdownMenuItem", "PopupMenuItem", "showDialog", "ValueListenableBuilder", "FutureBuilder", "StreamBuilder"]:
+                  text = re.sub(r"\b" + w + GT + r"+", w, text)
+              text = re.sub(r"\.push" + GT + r"+\(", ".push(", text)
               text = text.replace("SharePlus.instance.share(ShareParams(text: reportText));", "Share.share(reportText);")
               path.write_text(text, encoding="utf-8")
           '
@@ -141,7 +143,8 @@ jobs:
       - name: Configure Android permissions (Camera, Mic, Bluetooth)
         run: |
           python3 -c '
-          LT = "\x3c"
+          LT = chr(60)
+          GT = chr(62)
           path = "android/app/src/main/AndroidManifest.xml"
           with open(path, "r", encoding="utf-8") as f:
               content = f.read()
@@ -155,7 +158,7 @@ jobs:
               "android.permission.BLUETOOTH_SCAN",
               "android.permission.ACCESS_FINE_LOCATION",
           ]
-          perm_tags = "\n".join([f"    {LT}uses-permission android:name=\"{p}\"/{chr(62)}" for p in perms])
+          perm_tags = "\n".join([f"    {LT}uses-permission android:name=\"{p}\"/{GT}" for p in perms])
           if "android.permission.CAMERA" not in content:
               content = content.replace(f"{LT}application", perm_tags + f"\n    {LT}application", 1)
           with open(path, "w", encoding="utf-8") as f:
@@ -165,31 +168,29 @@ jobs:
       - name: Fix missing namespace for legacy plugins (blue_thermal_printer)
         run: |
           python3 -c '
-          LT = "\x3c"
-          GT = "\x3e"
-          snippet = f"""
-          subprojects {{
-              plugins.withId("com.android.library") {{
+          snippet = """
+          subprojects {
+              plugins.withId("com.android.library") {
                   val androidExt = extensions.findByName("android")
-                  if (androidExt != null) {{
-                      try {{
+                  if (androidExt != null) {
+                      try {
                           val getNamespace = androidExt.javaClass.getMethod("getNamespace")
                           val currentNamespace = getNamespace.invoke(androidExt) as? String
-                          if (currentNamespace.isNullOrEmpty()) {{
+                          if (currentNamespace.isNullOrEmpty()) {
                               val setNamespace = androidExt.javaClass.getMethod("setNamespace", String::class.java)
                               val manifestFile = file("src/main/AndroidManifest.xml")
-                              val pkg = if (manifestFile.exists()) {{
+                              val pkg = if (manifestFile.exists()) {
                                   Regex("package\\\\s*=\\\\s*\\"([^\\"]+)\\"").find(manifestFile.readText())?.groupValues?.get(1)
-                              }} else {{
+                              } else {
                                   null
-                              }} ?: "com.nebras.${{name.replace("-", "_")}}"
+                              } ?: "com.nebras.${name.replace("-", "_")}"
                               setNamespace.invoke(androidExt, pkg)
-                          }}
-                      }} catch (_: Exception) {{
-                      }}
-                  }}
-              }}
-          }}
+                          }
+                      } catch (_: Exception) {
+                      }
+                  }
+              }
+          }
           """
           with open("android/build.gradle.kts", "a", encoding="utf-8") as f:
               f.write(snippet)
@@ -219,23 +220,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Repair Dart files and generate missing backup_service.dart
+      - name: Repair stripped Dart generics and generate backup_service.dart
         shell: pwsh
         run: |
-          $LT = [char]60
-          $GT = [char]62
+          python -c '
+          import pathlib, re
 
-          $backupPath = "lib/core/sync/backup_service.dart"
-          if (-not (Test-Path $backupPath)) {
-            New-Item -ItemType Directory -Force -Path "lib/core/sync" | Out-Null
-            $backupCode = @'
-          import 'dart:convert';
-          import 'dart:io';
-          import 'package:file_picker/file_picker.dart';
-          import 'package:path/path.dart' as p;
-          import 'package:path_provider/path_provider.dart';
-          import 'package:share_plus/share_plus.dart';
-          import '../database/database_helper.dart';
+          LT = chr(60)
+          GT = chr(62)
+
+          backup_path = pathlib.Path("lib/core/sync/backup_service.dart")
+          if not backup_path.exists():
+              backup_path.parent.mkdir(parents=True, exist_ok=True)
+              code = """import "dart:convert";
+          import "dart:io";
+          import "package:file_picker/file_picker.dart";
+          import "package:path/path.dart" as p;
+          import "package:path_provider/path_provider.dart";
+          import "package:share_plus/share_plus.dart";
+          import "../database/database_helper.dart";
 
           class WalletConfigHelper {
             WalletConfigHelper._();
@@ -244,10 +247,10 @@ jobs:
               final sourcePath = result?.files.single.path;
               if (sourcePath == null || sourcePath.isEmpty) return null;
               final docsDir = await getApplicationDocumentsDirectory();
-              final qrDir = Directory(p.join(docsDir.path, 'nebras_pos_qr'));
+              final qrDir = Directory(p.join(docsDir.path, "nebras_pos_qr"));
               if (!await qrDir.exists()) await qrDir.create(recursive: true);
-              final ext = p.extension(sourcePath).isEmpty ? '.png' : p.extension(sourcePath);
-              final destPath = p.join(qrDir.path, 'qr_${DateTime.now().millisecondsSinceEpoch}$ext');
+              final ext = p.extension(sourcePath).isEmpty ? ".png" : p.extension(sourcePath);
+              final destPath = p.join(qrDir.path, "qr_${DateTime.now().millisecondsSinceEpoch}$ext");
               return (await File(sourcePath).copy(destPath)).path;
             }
           }
@@ -256,7 +259,7 @@ jobs:
             BackupService._();
             static Future__LT__Directory__GT__ _getBackupDir() async {
               final docsDir = await getApplicationDocumentsDirectory();
-              final dir = Directory(p.join(docsDir.path, 'nebras_pos_backups'));
+              final dir = Directory(p.join(docsDir.path, "nebras_pos_backups"));
               if (!await dir.exists()) await dir.create(recursive: true);
               return dir;
             }
@@ -264,23 +267,23 @@ jobs:
               final db = await DatabaseHelper.instance.database;
               final backupDir = await _getBackupDir();
               final now = DateTime.now();
-              final stamp = '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}';
-              return File(db.path).copy(p.join(backupDir.path, 'nebras_pos_backup_$stamp.db'));
+              final stamp = "${now.year}${now.month.toString().padLeft(2, "0")}${now.day.toString().padLeft(2, "0")}_${now.hour.toString().padLeft(2, "0")}${now.minute.toString().padLeft(2, "0")}";
+              return File(db.path).copy(p.join(backupDir.path, "nebras_pos_backup_$stamp.db"));
             }
             static Future__LT__void__GT__ exportAndShareBackup() async {
               final file = await createLocalDatabaseBackup();
-              await Share.shareXFiles([XFile(file.path)], text: 'Nebras SofT POS Backup');
+              await Share.shareXFiles([XFile(file.path)], text: "Nebras SofT POS Backup");
             }
             static Future__LT__File__GT__ exportJsonSnapshot() async {
               final db = await DatabaseHelper.instance.database;
               final backupDir = await _getBackupDir();
-              final tables = ['settings', 'categories', 'products', 'contacts', 'wallets', 'invoices', 'invoice_items', 'cash_transactions', 'accounts', 'journal_entries', 'journal_lines', 'vouchers'];
-              final snapshot = __LT__String, dynamic__GT__{'exported_at': DateTime.now().toIso8601String(), 'app': 'Nebras SofT Pos'};
+              final tables = ["settings", "categories", "products", "contacts", "wallets", "invoices", "invoice_items", "cash_transactions", "accounts", "journal_entries", "journal_lines", "vouchers"];
+              final snapshot = __LT__String, dynamic__GT__{"exported_at": DateTime.now().toIso8601String(), "app": "Nebras SofT Pos"};
               for (final table in tables) {
                 try { snapshot[table] = await db.query(table); } catch (_) { snapshot[table] = []; }
               }
-              final file = File(p.join(backupDir.path, 'nebras_pos_snapshot_${DateTime.now().millisecondsSinceEpoch}.json'));
-              await file.writeAsString(const JsonEncoder.withIndent('  ').convert(snapshot));
+              final file = File(p.join(backupDir.path, "nebras_pos_snapshot_${DateTime.now().millisecondsSinceEpoch}.json"));
+              await file.writeAsString(const JsonEncoder.withIndent("  ").convert(snapshot));
               return file;
             }
             static Future__LT__bool__GT__ restoreDatabaseFromFile() async {
@@ -288,10 +291,10 @@ jobs:
               final pickedPath = result?.files.single.path;
               if (pickedPath == null || pickedPath.isEmpty) return false;
               final sourceFile = File(pickedPath);
-              if (!await sourceFile.exists()) throw Exception('File not found');
+              if (!await sourceFile.exists()) throw Exception("File not found");
               final headerBytes = await sourceFile.openRead(0, 16).first;
-              if (!ascii.decode(headerBytes, allowInvalid: true).startsWith('SQLite format 3')) {
-                throw Exception('Invalid SQLite database file');
+              if (!ascii.decode(headerBytes, allowInvalid: true).startsWith("SQLite format 3")) {
+                throw Exception("Invalid SQLite database file");
               }
               final db = await DatabaseHelper.instance.database;
               final targetPath = db.path;
@@ -300,31 +303,29 @@ jobs:
               return true;
             }
           }
-          '@
-            $backupCode = $backupCode.Replace("__LT__", "$LT").Replace("__GT__", "$GT")
-            Set-Content -Path $backupPath -Value $backupCode -Encoding UTF8
-          }
+          """.replace("__LT__", LT).replace("__GT__", GT)
+              backup_path.write_text(code, encoding="utf-8")
 
-          $mapType = "Map" + $LT + "String, dynamic" + $GT
-          $strMapType = "Map" + $LT + "String, String" + $GT
+          map_type = f"Map{LT}String, dynamic{GT}"
+          str_map_type = f"Map{LT}String, String{GT}"
 
-          Get-ChildItem -Path "lib" -Filter "*.dart" -Recurse | ForEach-Object {
-            $text = Get-Content $_.FullName -Raw -Encoding UTF8
-            if ($_.Name -eq "supabase_sync.dart") {
-              $text = $text.Replace("Future?" + $GT, "Future" + $LT + $strMapType + "?" + $GT)
-            }
-            if ($_.Name -eq "backup_and_settings_screen.dart") {
-              $text = $text.Replace("required List" + $GT + " children", "required List" + $LT + "Widget" + $GT + " children")
-            }
-            $text = $text.Replace("Future" + $LT + "List" + $LT + $GT, "Future" + $LT + "List" + $LT + $mapType + $GT + $GT)
-            $text = $text.Replace("Future?" + $GT, "Future" + $LT + $mapType + "?" + $GT)
-            $text = $text.Replace("Future" + $GT, "Future" + $LT + $mapType + $GT)
-            $text = $text.Replace("List" + $GT, "List" + $LT + $mapType + $GT)
-            $text = $text.Replace(".cast" + $GT, ".cast" + $LT + $mapType + $GT)
-            $text = $text.Replace($GT + "[]", $LT + $mapType + $GT + "[]")
-            $text = $text.Replace("SharePlus.instance.share(ShareParams(text: reportText));", "Share.share(reportText);")
-            Set-Content -Path $_.FullName -Value $text -Encoding UTF8
-          }
+          for path in pathlib.Path("lib").rglob("*.dart"):
+              text = path.read_text(encoding="utf-8")
+              if path.name == "supabase_sync.dart":
+                  text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{str_map_type}?{GT}", text)
+              if path.name == "backup_and_settings_screen.dart":
+                  text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
+              text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_type}?{GT}", text)
+              text = re.sub(r"Future" + GT + r"+", f"Future{LT}List{LT}{map_type}{GT}{GT}", text)
+              text = re.sub(r"\bList" + GT + r"+", f"List{LT}{map_type}{GT}", text)
+              text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_type}{GT}", text)
+              text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_type}{GT}[]", text)
+              for w in ["DropdownButtonFormField", "DropdownMenuItem", "PopupMenuItem", "showDialog", "ValueListenableBuilder", "FutureBuilder", "StreamBuilder"]:
+                  text = re.sub(r"\b" + w + GT + r"+", w, text)
+              text = re.sub(r"\.push" + GT + r"+\(", ".push(", text)
+              text = text.replace("SharePlus.instance.share(ShareParams(text: reportText));", "Share.share(reportText);")
+              path.write_text(text, encoding="utf-8")
+          '
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
