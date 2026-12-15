@@ -118,21 +118,24 @@ jobs:
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
 
-              # إصلاح Future<List> مباشرة إلى Future<List>> بثلاثة أقواس
               text = re.sub(r"Future" + LT + r"List" + LT + r"Map" + GT + r"+", fut_list_map, text)
-
               text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
               text = re.sub(r"Future" + GT + r"+", fut_list_map, text)
               text = re.sub(r"\bList" + GT + r"+", list_map, text)
               text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
               text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
 
-              # إصلاح القوائم والكائنات ذات الأقواس المبتورة (>>[] و >>[ و >>{)
+              # إغلاق القوس الثالث الناقص في Future<List>
+              text = re.sub(
+                  r"Future" + LT + r"List" + LT + r"Map" + LT + r"String, dynamic" + GT + GT + r"(?!" + GT + r")",
+                  fut_list_map,
+                  text
+              )
+
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_dyn}{GT}[]", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[", rf"\1[", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
 
-              # تصحيح أنواع الإرجاع الخاصة بدوال الإعدادات والملخصات المالية
               text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getSettingsMap\b)", f"Future{LT}{map_str}{GT}\\1", text)
               text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getFinancialSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
               text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getProfitAndLossSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
@@ -346,21 +349,24 @@ jobs:
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", text)
 
-              # إصلاح Future<List> مباشرة إلى Future<List>> بثلاثة أقواس
               text = re.sub(r"Future" + LT + r"List" + LT + r"Map" + GT + r"+", fut_list_map, text)
-
               text = re.sub(r"Future\?" + GT + r"+", f"Future{LT}{map_dyn}?{GT}", text)
               text = re.sub(r"Future" + GT + r"+", fut_list_map, text)
               text = re.sub(r"\bList" + GT + r"+", list_map, text)
               text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
               text = re.sub(r"\.cast" + GT + r"+", f".cast{LT}{map_dyn}{GT}", text)
 
-              # إصلاح القوائم والكائنات ذات الأقواس المبتورة (>>[] و >>[ و >>{)
+              # إغلاق القوس الثالث الناقص في Future<List>
+              text = re.sub(
+                  r"Future" + LT + r"List" + LT + r"Map" + LT + r"String, dynamic" + GT + GT + r"(?!" + GT + r")",
+                  fut_list_map,
+                  text
+              )
+
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[\]", rf"\1{LT}{map_dyn}{GT}[]", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[", rf"\1[", text)
               text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
 
-              # تصحيح أنواع الإرجاع الخاصة بدوال الإعدادات والملخصات المالية
               text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getSettingsMap\b)", f"Future{LT}{map_str}{GT}\\1", text)
               text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getFinancialSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
               text = re.sub(r"Future" + LT + r"[^\n]+?" + GT + r"+(\s+getProfitAndLossSummary\b)", f"Future{LT}{map_dbl}{GT}\\1", text)
