@@ -217,8 +217,11 @@ jobs:
               if path.name == "unified_activation_screen.dart":
                   text = re.sub(r"final\s+List" + GT + r"+\s+_countryCodes\s*=", f"final List{LT}{map_str}{GT} _countryCodes =", text)
                   text = re.sub(r"static\s+const\s+List" + GT + r"+\s+_countryCodes\s*=", f"static const List{LT}{map_str}{GT} _countryCodes =", text)
+                  text = re.sub(r"DropdownButtonFormField" + GT + r"+\(\s*value:\s*_selectedSector", f"DropdownButtonFormField{LT}BusinessSector{GT}(\n                value: _selectedSector", text)
+                  text = re.sub(r"DropdownMenuItem" + GT + r"+\(\s*value:\s*sector", f"DropdownMenuItem{LT}BusinessSector{GT}(\n                    value: sector", text)
                   text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
                   text = re.sub(r"DropdownMenuItem" + GT + r"+", f"DropdownMenuItem{LT}String{GT}", text)
+                  text = re.sub(r"Future" + GT + r"+", f"Future{LT}void{GT}", text)
                   text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
                   text = re.sub(r"\bList" + GT + r"+", list_map, text)
                   text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, String{GT}{{", text)
@@ -468,8 +471,11 @@ jobs:
               if path.name == "unified_activation_screen.dart":
                   text = re.sub(r"final\s+List" + GT + r"+\s+_countryCodes\s*=", f"final List{LT}{map_str}{GT} _countryCodes =", text)
                   text = re.sub(r"static\s+const\s+List" + GT + r"+\s+_countryCodes\s*=", f"static const List{LT}{map_str}{GT} _countryCodes =", text)
+                  text = re.sub(r"DropdownButtonFormField" + GT + r"+\(\s*value:\s*_selectedSector", f"DropdownButtonFormField{LT}BusinessSector{GT}(\n                value: _selectedSector", text)
+                  text = re.sub(r"DropdownMenuItem" + GT + r"+\(\s*value:\s*sector", f"DropdownMenuItem{LT}BusinessSector{GT}(\n                    value: sector", text)
                   text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
                   text = re.sub(r"DropdownMenuItem" + GT + r"+", f"DropdownMenuItem{LT}String{GT}", text)
+                  text = re.sub(r"Future" + GT + r"+", f"Future{LT}void{GT}", text)
                   text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
                   text = re.sub(r"\bList" + GT + r"+", list_map, text)
                   text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, String{GT}{{", text)
