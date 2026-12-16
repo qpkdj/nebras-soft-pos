@@ -3,6 +3,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/services/credit_and_installments_service.dart';
 import '../../core/services/enterprise_features_service.dart';
+import '../reports/shift_z_report_screen.dart';
 
 class EnterpriseControlScreen extends StatefulWidget {
   const EnterpriseControlScreen({super.key});
@@ -22,7 +23,7 @@ class _EnterpriseControlScreenState extends State<EnterpriseControlScreen> {
   final TextEditingController _adminPinCtrl = TextEditingController();
   final TextEditingController _cashierPinCtrl = TextEditingController();
 
-  // حقول كشف حساب والديون السريع
+  // حقول كشف الحساب والديون السريع
   final TextEditingController _custIdCtrl = TextEditingController(text: '1');
   final TextEditingController _custNameCtrl = TextEditingController();
   final TextEditingController _txAmountCtrl = TextEditingController();
@@ -232,7 +233,7 @@ class _EnterpriseControlScreenState extends State<EnterpriseControlScreen> {
       child: Scaffold(
         backgroundColor: const Color(0xFFF4F6FA),
         appBar: AppBar(
-          title: const Text('الإدارة المتقدمة والعملات والديون'),
+          title: const Text('الإدارة المتقدمة والعملات والبنوك'),
           backgroundColor: AppConstants.primaryBlue,
           foregroundColor: Colors.white,
           actions: [
@@ -248,6 +249,43 @@ class _EnterpriseControlScreenState extends State<EnterpriseControlScreen> {
             : ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
+                  // 0. بطاقة تقرير إغلاق الوردية والبطاقات البنكية (Z-Report)
+                  Card(
+                    color: const Color(0xFFE8F5E9),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: const BorderSide(color: Color(0xFFA5D6A7)),
+                    ),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFF1B5E20),
+                        foregroundColor: Colors.white,
+                        child: Icon(Icons.credit_score_rounded),
+                      ),
+                      title: const Text(
+                        'تقرير إغلاق الوردية وحركة البنوك (Z-Report)',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1B5E20)),
+                      ),
+                      subtitle: const Text(
+                        'تفصيل مبيعات Visa و MasterCard، الكاش الفعلي، والمحافظ الإلكترونية وجرد الدرج',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      trailing: const Icon(Icons.arrow_forward_ios_rounded,
+                          size: 16, color: Color(0xFF1B5E20)),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const ShiftZReportScreen(),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
                   // 1. بطاقة حالة الاشتراك والصلاحية
                   Card(
                     shape: RoundedRectangleBorder(
@@ -278,10 +316,12 @@ class _EnterpriseControlScreenState extends State<EnterpriseControlScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                'الوضع الحالي: ${isAdmin ? 'مدير النظام (كامل الصلاحيات)' : 'كاشير (مبيعات فقط)'}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold),
+                              Expanded(
+                                child: Text(
+                                  'الوضع الحالي: ${isAdmin ? 'مدير النظام (كامل الصلاحيات)' : 'كاشير (مبيعات فقط)'}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold),
+                                ),
                               ),
                               ElevatedButton.icon(
                                 onPressed: _toggleRole,
