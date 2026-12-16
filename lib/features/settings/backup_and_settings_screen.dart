@@ -1,11 +1,10 @@
 import 'dart:io';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-
 import '../../core/constants/app_constants.dart';
 import '../../core/database/database_helper.dart';
-import '../../core/sync/backup_service.dart';
-import '../../role_password_service.dart';
-import '../../supabase_sync.dart';
+import '../../core/services/backup_service.dart';
+import 'enterprise_control_screen.dart';
 
 class BackupAndSettingsScreen extends StatefulWidget {
   const BackupAndSettingsScreen({super.key});
@@ -17,18 +16,13 @@ class BackupAndSettingsScreen extends StatefulWidget {
 
 class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
   final TextEditingController _storeNameCtrl = TextEditingController();
-  final TextEditingController _currencyCtrl = TextEditingController();
-  final TextEditingController _phoneCtrl = TextEditingController();
-  final TextEditingController _addressCtrl = TextEditingController();
-  final TextEditingController _footerCtrl = TextEditingController();
+  final TextEditingController _storePhoneCtrl = TextEditingController();
+  final TextEditingController _storeAddressCtrl = TextEditingController();
+  final TextEditingController _footerNoteCtrl = TextEditingController();
 
-  final TextEditingController _supabaseUrlCtrl = TextEditingController();
-  final TextEditingController _supabaseKeyCtrl = TextEditingController();
-  final TextEditingController _storeSyncIdCtrl = TextEditingController();
-
-  List> _wallets = [];
-  bool _loading = true;
-  bool _saving = false;
+  String _selectedWallet = 'جوالي / ون كاش / كريمي';
+  String? _walletQrPath;
+  bool _isLoading = true;
 
   @override
   void initState() {
@@ -37,146 +31,70 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
   }
 
   Future<void> _loadSettings() async {
-    setState(() => _loading = true);
-    final map = await DatabaseHelper.instance.getSettingsMap();
-    final wallets = await DatabaseHelper.instance.queryWallets();
-
-    if (!mounted) return;
-    setState(() {
-      _storeNameCtrl.text = map['store_name'] ?? AppConstants.developerName;
-      _currencyCtrl.text = map['currency_symbol'] ?? 'ريال';
-      _phoneCtrl.text = map['store_phone'] ?? AppConstants.supportPhone;
-      _addressCtrl.text = map['store_address'] ?? '';
-      _footerCtrl.text =
-          map['receipt_footer'] ?? 'شكراً لتعاملكم مع نبراس SofT';
-
-      _supabaseUrlCtrl.text = map['supabase_url'] ?? '';
-      _supabaseKeyCtrl.text = map['supabase_anon_key'] ?? '';
-      _storeSyncIdCtrl.text = map['store_sync_id'] ?? '';
-
-      _wallets = wallets;
-      _loading = false;
-    });
+    setState(() => _isLoading = true);
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final rows = await db.query('settings');
+      final map = <String, String>{};
+      for (final r in rows) {
+        final k = r['key']?.toString() ?? '';
+        final v = r['value']?.toString() ?? '';
+        if (k.isNotEmpty) map[k] = v;
+      }
+      if (!mounted) return;
+      setState(() {
+        _storeNameCtrl.text = map['store_name'] ?? 'نظام نبراس SofT POS';
+        _storePhoneCtrl.text = map['store_phone'] ?? '';
+        _storeAddressCtrl.text = map['store_address'] ?? '';
+        _footerNoteCtrl.text =
+            map['receipt_footer'] ?? 'شكراً لزيارتكم - نتمنى لكم يوماً سعيداً';
+        _selectedWallet = map['wallet_provider'] ?? 'جوالي / ون كاش / كريمي';
+        _walletQrPath = map['wallet_qr_path'];
+        _isLoading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
 
-  Future<void> _saveAllSettings() async {
-    setState(() => _saving = true);
-    await DatabaseHelper.instance.updateSettingsBatch({
-      'store_name': _storeNameCtrl.text.trim(),
-      'currency_symbol': _currencyCtrl.text.trim().isEmpty
-          ? 'ريال'
-          : _currencyCtrl.text.trim(),
-      'store_phone': _phoneCtrl.text.trim(),
-      'store_address': _addressCtrl.text.trim(),
-      'receipt_footer': _footerCtrl.text.trim(),
-      'supabase_url': _supabaseUrlCtrl.text.trim(),
-      'supabase_anon_key': _supabaseKeyCtrl.text.trim(),
-      'store_sync_id': _storeSyncIdCtrl.text.trim(),
-    });
+  Future<void> _saveSettings() async {
+    try {
+      final db = await DatabaseHelper.instance.database;
+      final items = <String, String>{
+        'store_name': _storeNameCtrl.text.trim(),
+        'store_phone': _storePhoneCtrl.text.trim(),
+        'store_address': _storeAddressCtrl.text.trim(),
+        'receipt_footer': _footerNoteCtrl.text.trim(),
+        'wallet_provider': _selectedWallet,
+        'wallet_qr_path': _walletQrPath ?? '',
+      };
 
+      for (final entry in items.entries) {
+        await db.rawInsert(
+          'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
+          [entry.key, entry.value],
+        );
+      }
+      _msg('تم حفظ إعدادات المتجر والفواتير بنجاح');
+    } catch (e) {
+      _msg('خطأ في حفظ الإعدادات: $e', isError: true);
+    }
+  }
+
+  Future<void> _pickQrImage() async {
+    final path = await WalletConfigHelper.pickAndSaveQrImage(_selectedWallet);
+    if (path != null && mounted) {
+      setState(() => _walletQrPath = path);
+      _msg('تم اختيار صورة QR المحفظة، اضغط حفظ الإعدادات لاعتمادها');
+    }
+  }
+
+  void _msg(String text, {bool isError = false}) {
     if (!mounted) return;
-    setState(() => _saving = false);
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('تم حفظ جميع الإعدادات بنجاح'),
-        backgroundColor: AppConstants.successGreen,
-      ),
-    );
-  }
-
-  Future<void> _showWalletEditorDialog({Map<String, dynamic>? wallet}) async {
-    final isEdit = wallet != null;
-    final nameCtrl =
-        TextEditingController(text: (wallet?['name'] ?? '').toString());
-    final accCtrl = TextEditingController(
-        text: (wallet?['account_number'] ?? '').toString());
-    String qrPath = (wallet?['qr_image_path'] ?? '').toString();
-
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            title: Text(isEdit ? 'تعديل المحفظة الإلكترونية' : 'إضافة محفظة'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'اسم المحفظة (جوالي، ون كاش، فلوسك...)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: accCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'رقم الحساب / نقطة البيع',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      final picked =
-                          await WalletConfigHelper.pickAndSaveQrImage();
-                      if (picked != null) {
-                        setDialogState(() => qrPath = picked);
-                      }
-                    },
-                    icon: const Icon(Icons.qr_code_2),
-                    label: const Text('اختيار صورة باركود QR من الجهاز'),
-                  ),
-                  if (qrPath.isNotEmpty && File(qrPath).existsSync()) ...[
-                    const SizedBox(height: 10),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: Image.file(
-                        File(qrPath),
-                        width: 110,
-                        height: 110,
-                        fit: BoxFit.cover,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('إلغاء'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  final name = nameCtrl.text.trim();
-                  if (name.isEmpty) return;
-
-                  final data = <String, dynamic>{
-                    'name': name,
-                    'account_number': accCtrl.text.trim(),
-                    'qr_image_path': qrPath,
-                    'is_active': 1,
-                  };
-
-                  if (isEdit) {
-                    await DatabaseHelper.instance
-                        .updateWallet(wallet['id'] as int, data);
-                  } else {
-                    await DatabaseHelper.instance.insertWallet(data);
-                  }
-
-                  if (ctx.mounted) Navigator.of(ctx).pop();
-                  await _loadSettings();
-                },
-                child: const Text('حفظ المحفظة'),
-              ),
-            ],
-          ),
-        ),
+      SnackBar(
+        content: Text(text),
+        backgroundColor: isError ? Colors.red.shade700 : Colors.green.shade700,
       ),
     );
   }
@@ -184,13 +102,9 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
   @override
   void dispose() {
     _storeNameCtrl.dispose();
-    _currencyCtrl.dispose();
-    _phoneCtrl.dispose();
-    _addressCtrl.dispose();
-    _footerCtrl.dispose();
-    _supabaseUrlCtrl.dispose();
-    _supabaseKeyCtrl.dispose();
-    _storeSyncIdCtrl.dispose();
+    _storePhoneCtrl.dispose();
+    _storeAddressCtrl.dispose();
+    _footerNoteCtrl.dispose();
     super.dispose();
   }
 
@@ -199,341 +113,269 @@ class _BackupAndSettingsScreenState extends State<BackupAndSettingsScreen> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppConstants.surfaceBg,
+        backgroundColor: const Color(0xFFF4F6FA),
         appBar: AppBar(
           title: const Text('الإعدادات والنسخ الاحتياطي'),
-          backgroundColor: const Color(0xFF475569),
+          backgroundColor: AppConstants.primaryBlue,
           foregroundColor: Colors.white,
-          actions: [
-            IconButton(
-              tooltip: 'حفظ الإعدادات',
-              icon: const Icon(Icons.save_rounded),
-              onPressed: _saving ? null : _saveAllSettings,
-            ),
-          ],
         ),
-        body: _loading
+        body: _isLoading
             ? const Center(child: CircularProgressIndicator())
-            : SingleChildScrollView(
+            : ListView(
                 padding: const EdgeInsets.all(16),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // 1. بيانات المتجر والفواتير
-                        _sectionCard(
-                          title: 'بيانات المتجر وترويسة الفواتير',
-                          icon: Icons.storefront_outlined,
-                          children: [
-                            TextField(
-                              controller: _storeNameCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'اسم المتجر / الشركة',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _currencyCtrl,
-                                    decoration: const InputDecoration(
-                                      labelText: 'رمز العملة (ريال، دولار...)',
-                                      border: OutlineInputBorder(),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: TextField(
-                                    controller: _phoneCtrl,
-                                    decoration: const InputDecoration(
-                                      labelText: 'رقم هاتف المتجر',
-                                      border: OutlineInputBorder(),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _addressCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'العنوان',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _footerCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'تذييل الفاتورة الحرارية',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                          ],
+                children: [
+                  // 1. بطاقة الإدارة المتقدمة (العملات، الديون، صلاحيات الكاشير، التحديثات)
+                  Card(
+                    color: const Color(0xFFE3F2FD),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: const BorderSide(color: Color(0xFF90CAF9)),
+                    ),
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFF0D47A1),
+                        foregroundColor: Colors.white,
+                        child: Icon(Icons.account_balance_wallet_rounded),
+                      ),
+                      title: const Text(
+                        'الإدارة المتقدمة والعملات والديون',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF0D47A1)),
+                      ),
+                      subtitle: const Text(
+                        'أسعار الصرف (يمني/سعودي/دولار)، صلاحيات الكاشير، كشف حساب الأقساط، وفحص التحديثات',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      trailing: const Icon(Icons.arrow_forward_ios_rounded,
+                          size: 16, color: Color(0xFF0D47A1)),
+                      onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const EnterpriseControlScreen(),
                         ),
-                        const SizedBox(height: 14),
-
-                        // 2. المحافظ الإلكترونية وباركود الدفع QR
-                        _sectionCard(
-                          title: 'المحافظ الإلكترونية وباركود QR',
-                          icon: Icons.qr_code_2_rounded,
-                          trailing: TextButton.icon(
-                            onPressed: () => _showWalletEditorDialog(),
-                            icon: const Icon(Icons.add),
-                            label: const Text('إضافة محفظة'),
-                          ),
-                          children: _wallets.map((w) {
-                            return ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.account_balance_wallet,
-                                  color: AppConstants.accentTeal),
-                              title: Text((w['name'] ?? '').toString()),
-                              subtitle: Text(
-                                  'رقم الحساب: ${(w['account_number'] ?? '-').toString()}'),
-                              trailing: IconButton(
-                                icon: const Icon(Icons.edit_outlined),
-                                onPressed: () =>
-                                    _showWalletEditorDialog(wallet: w),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 3. المزامنة السحابية (Supabase)
-                        _sectionCard(
-                          title: 'إعدادات المزامنة السحابية (Supabase)',
-                          icon: Icons.cloud_sync_outlined,
-                          children: [
-                            TextField(
-                              controller: _supabaseUrlCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'رابط المشروع (Supabase URL)',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _supabaseKeyCtrl,
-                              obscureText: true,
-                              decoration: const InputDecoration(
-                                labelText: 'مفتاح الربط (Anon Key)',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _storeSyncIdCtrl,
-                              decoration: const InputDecoration(
-                                labelText: 'معرّف الفرع / المتجر (Store ID)',
-                                border: OutlineInputBorder(),
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            FilledButton.tonalIcon(
-                              onPressed: () async {
-                                await _saveAllSettings();
-                                final ok = await SupabaseSyncService.syncNow();
-                                if (!mounted) return;
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      ok
-                                          ? 'تم الاتصال والمزامنة بنجاح!'
-                                          : SupabaseSyncService
-                                              .lastSyncStatus.value,
-                                    ),
-                                  ),
-                                );
-                              },
-                              icon: const Icon(Icons.sync),
-                              label: const Text('حفظ واختبار المزامنة الآن'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 4. الصلاحيات وكلمات المرور
-                        _sectionCard(
-                          title: 'الأمان وصلاحيات الكاشير والمدير',
-                          icon: Icons.security_outlined,
-                          children: [
-                            ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.password_rounded,
-                                  color: AppConstants.primaryBlue),
-                              title: const Text('إدارة كلمات مرور الصلاحيات'),
-                              subtitle: const Text(
-                                  'تعيين كلمة مرور لفتح وضع المدير المحاسبي'),
-                              trailing: FilledButton.tonal(
-                                onPressed: () => RolePasswordService
-                                    .showAdminSetPasswordsDialog(context),
-                                child: const Text('تعديل'),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-
-                        // 5. النسخ الاحتياطي والاستعادة
-                        _sectionCard(
-                          title: 'النسخ الاحتياطي واستعادة البيانات',
-                          icon: Icons.backup_outlined,
-                          children: [
-                            Wrap(
-                              spacing: 10,
-                              runSpacing: 10,
-                              children: [
-                                FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: AppConstants.primaryBlue,
-                                  ),
-                                  onPressed: () async {
-                                    final file = await BackupService
-                                        .createLocalDatabaseBackup();
-                                    if (!mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                            'تم حفظ النسخة محلياً: ${file.path}'),
-                                      ),
-                                    );
-                                  },
-                                  icon: const Icon(Icons.save_alt_rounded),
-                                  label: const Text('نسخة احتياطية محلية'),
-                                ),
-                                FilledButton.icon(
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: AppConstants.accentTeal,
-                                  ),
-                                  onPressed: () =>
-                                      BackupService.exportAndShareBackup(),
-                                  icon: const Icon(Icons.share_rounded),
-                                  label: const Text('مشاركة النسخة (واتساب/سحابة)'),
-                                ),
-                                OutlinedButton.icon(
-                                  onPressed: () async {
-                                    final file = await BackupService
-                                        .exportJsonSnapshot();
-                                    if (!mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content:
-                                            Text('تم تصدير JSON: ${file.path}'),
-                                      ),
-                                    );
-                                  },
-                                  icon: const Icon(Icons.code_rounded),
-                                  label: const Text('تصدير JSON'),
-                                ),
-                                OutlinedButton.icon(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: AppConstants.dangerRed,
-                                  ),
-                                  onPressed: () async {
-                                    try {
-                                      final ok = await BackupService
-                                          .restoreDatabaseFromFile();
-                                      if (!mounted) return;
-                                      if (ok) {
-                                        await _loadSettings();
-                                        if (!mounted) return;
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(
-                                          const SnackBar(
-                                            content: Text(
-                                                'تمت استعادة قاعدة البيانات بنجاح!'),
-                                            backgroundColor:
-                                                AppConstants.successGreen,
-                                          ),
-                                        );
-                                      }
-                                    } catch (e) {
-                                      if (!mounted) return;
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        SnackBar(
-                                          content: Text('فشل الاستعادة: $e'),
-                                          backgroundColor:
-                                              AppConstants.dangerRed,
-                                        ),
-                                      );
-                                    }
-                                  },
-                                  icon: const Icon(Icons.restore_page_outlined),
-                                  label: const Text('استعادة من ملف .db'),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 18),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(
-                            backgroundColor: AppConstants.successGreen,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                          ),
-                          onPressed: _saving ? null : _saveAllSettings,
-                          icon: const Icon(Icons.check_circle_outline),
-                          label: const Text(
-                            'حفظ جميع الإعدادات',
-                            style: TextStyle(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 60),
-                      ],
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(height: 16),
+
+                  // 2. بيانات المتجر وترويسة الفواتير
+                  Card(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'بيانات المنشأة وترويسة الطباعة',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _storeNameCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'اسم المحل أو الشركة',
+                              border: OutlineInputBorder(),
+                              prefixIcon: Icon(Icons.store_rounded),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _storePhoneCtrl,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                              labelText: 'أرقام التواصل',
+                              border: OutlineInputBorder(),
+                              prefixIcon: Icon(Icons.phone_rounded),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _storeAddressCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'العنوان (المدينة - الشارع)',
+                              border: OutlineInputBorder(),
+                              prefixIcon: Icon(Icons.location_on_rounded),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _footerNoteCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'عبارة تذييل الفاتورة',
+                              border: OutlineInputBorder(),
+                              prefixIcon: Icon(Icons.notes_rounded),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 3. إعدادات الدفع الإلكتروني وباركود المحافظ
+                  Card(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'باركود الدفع الإلكتروني (QR المحفظة)',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                          const SizedBox(height: 12),
+                          DropdownButtonFormField<String>(
+                            value: WalletConfigHelper.supportedWallets
+                                    .contains(_selectedWallet)
+                                ? _selectedWallet
+                                : WalletConfigHelper.supportedWallets.first,
+                            decoration: const InputDecoration(
+                              labelText: 'المحفظة الإلكترونية المعتمدة',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: WalletConfigHelper.supportedWallets
+                                .map((w) => DropdownMenuItem<String>(
+                                      value: w,
+                                      child: Text(w),
+                                    ))
+                                .toList(),
+                            onChanged: (val) {
+                              if (val != null) {
+                                setState(() => _selectedWallet = val);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          if (_walletQrPath != null &&
+                              _walletQrPath!.isNotEmpty &&
+                              File(_walletQrPath!).existsSync())
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Center(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: Image.file(
+                                    File(_walletQrPath!),
+                                    height: 130,
+                                    width: 130,
+                                    fit: BoxFit.cover,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          OutlinedButton.icon(
+                            onPressed: _pickQrImage,
+                            icon: const Icon(Icons.qr_code_2_rounded),
+                            label: const Text('اختيار صورة QR المحفظة'),
+                          ),
+                          const SizedBox(height: 14),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppConstants.primaryBlue,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                            ),
+                            onPressed: _saveSettings,
+                            icon: const Icon(Icons.save_rounded),
+                            label: const Text(
+                              'حفظ كافة الإعدادات',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 4. النسخ الاحتياطي والاستعادة
+                  Card(
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14)),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const Text(
+                            'النسخ الاحتياطي واستعادة البيانات',
+                            style: TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 16),
+                          ),
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF1B5E20),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                            onPressed: () async {
+                              final f = await BackupService
+                                  .createLocalDatabaseBackup();
+                              _msg('تم حفظ النسخة الاحتياطية في:\n${f.path}');
+                            },
+                            icon: const Icon(Icons.backup_rounded),
+                            label: const Text('إنشاء نسخة احتياطية محلية (.db)'),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              await BackupService.exportAndShareBackup();
+                            },
+                            icon: const Icon(Icons.share_rounded),
+                            label: const Text(
+                                'تصدير ومشاركة النسخة الاحتياطية (واتساب / تيليجرام)'),
+                          ),
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.orange.shade800,
+                            ),
+                            onPressed: () async {
+                              final ok = await BackupService
+                                  .restoreDatabaseFromFile();
+                              if (ok) {
+                                _msg('تمت استعادة قاعدة البيانات بنجاح');
+                                await _loadSettings();
+                              }
+                            },
+                            icon: const Icon(Icons.restore_rounded),
+                            label:
+                                const Text('استعادة قاعدة البيانات من ملف سابق'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
       ),
     );
   }
+}
 
-  Widget _sectionCard({
-    required String title,
-    required IconData icon,
-    required List<Widget> children,
-    Widget? trailing,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(icon, color: AppConstants.primaryBlue, size: 22),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    color: AppConstants.darkText,
-                  ),
-                ),
-              ),
-              if (trailing != null) trailing,
-            ],
-          ),
-          const Divider(height: 20),
-          ...children,
-        ],
-      ),
-    );
+class WalletConfigHelper {
+  static String get defaultProvider => 'جوالي / ون كاش / كريمي';
+  static List<String> get supportedWallets => <String>[
+        'جوالي / ون كاش / كريمي',
+        'جوالي',
+        'ون كاش',
+        'كريمي',
+        'فلوسك',
+        'محفظتي',
+      ];
+
+  static Future<String?> pickAndSaveQrImage([String? provider]) async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+    return res?.files.single.path;
   }
 }
