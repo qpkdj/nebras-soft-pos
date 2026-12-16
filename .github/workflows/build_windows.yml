@@ -167,12 +167,26 @@ jobs:
               b_text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", b_text)
               bas.write_text(b_text, encoding="utf-8")
 
-          clean_files = {"backup_service.dart", "admin_licensing_panel_screen.dart"}
+          clean_files = {"backup_service.dart"}
 
           for path in pathlib.Path("lib").rglob("*.dart"):
               if path.name in clean_files:
                   continue
               text = path.read_text(encoding="utf-8")
+
+              if path.name == "admin_licensing_panel_screen.dart":
+                  text = re.sub(r"static\s+Map" + GT + r"+\s+get\s+_headers\s*=>", f"static {map_str} get _headers =>", text)
+                  text = re.sub(r"Future" + GT + r"+\s+_request\s*\(", f"Future{LT}{map_dyn}{GT} _request(", text)
+                  text = re.sub(r"Future" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+body,", f"{map_dyn}? body,", text)
+                  text = re.sub(r"Future\.wait" + GT + r"+", f"Future.wait{LT}{map_dyn}{GT}", text)
+                  text = re.sub(r"\bList" + GT + r"+(\s+(?:_serials|_distributors|_clients|loadedSerials|loadedDists|loadedClients)\b)", f"{list_map}\\1", text)
+                  text = re.sub(r"\bas\s+List" + GT + r"+", f"as List{LT}dynamic{GT}", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
 
               if path.name == "sector_and_activation_db.dart":
                   text = re.sub(r"\bList" + GT + r"+", f"List{LT}{map_str}{GT}", text)
@@ -404,12 +418,26 @@ jobs:
               b_text = re.sub(r"required List" + GT + r"+ children", f"required List{LT}Widget{GT} children", b_text)
               bas.write_text(b_text, encoding="utf-8")
 
-          clean_files = {"backup_service.dart", "admin_licensing_panel_screen.dart"}
+          clean_files = {"backup_service.dart"}
 
           for path in pathlib.Path("lib").rglob("*.dart"):
               if path.name in clean_files:
                   continue
               text = path.read_text(encoding="utf-8")
+
+              if path.name == "admin_licensing_panel_screen.dart":
+                  text = re.sub(r"static\s+Map" + GT + r"+\s+get\s+_headers\s*=>", f"static {map_str} get _headers =>", text)
+                  text = re.sub(r"Future" + GT + r"+\s+_request\s*\(", f"Future{LT}{map_dyn}{GT} _request(", text)
+                  text = re.sub(r"Future" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"Map" + GT + r"*\?\s+body,", f"{map_dyn}? body,", text)
+                  text = re.sub(r"Future\.wait" + GT + r"+", f"Future.wait{LT}{map_dyn}{GT}", text)
+                  text = re.sub(r"\bList" + GT + r"+(\s+(?:_serials|_distributors|_clients|loadedSerials|loadedDists|loadedClients)\b)", f"{list_map}\\1", text)
+                  text = re.sub(r"\bas\s+List" + GT + r"+", f"as List{LT}dynamic{GT}", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
 
               if path.name == "sector_and_activation_db.dart":
                   text = re.sub(r"\bList" + GT + r"+", f"List{LT}{map_str}{GT}", text)
