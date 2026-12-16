@@ -155,6 +155,38 @@ jobs:
                   continue
               text = path.read_text(encoding="utf-8")
 
+              if path.name == "pos_pro_service.dart":
+                  text = re.sub(r"Future" + GT + r"+\s+getShiftFinancialBreakdown", f"Future{LT}{map_dbl}{GT} getShiftFinancialBreakdown", text)
+                  text = re.sub(r"Future" + GT + r"+\s+getHeldCarts", f"{fut_list_map} getHeldCarts", text)
+                  text = re.sub(r"Future" + GT + r"+\s+holdCurrentCart", f"Future{LT}int{GT} holdCurrentCart", text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bFuture" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
+              if path.name == "advanced_checkout_dialog.dart":
+                  text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
+                  text = re.sub(r"DropdownButton" + GT + r"+", f"DropdownButton{LT}String{GT}", text)
+                  text = re.sub(r"DropdownMenuItem" + GT + r"+", f"DropdownMenuItem{LT}String{GT}", text)
+                  text = re.sub(r"Map" + GT + r"+\s+_rates", f"{map_dbl} _rates", text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bFuture" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[", rf"\1{LT}{map_dyn}{GT}[", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
+              if path.name == "shift_z_report_screen.dart":
+                  text = re.sub(r"Map" + GT + r"+\s+_breakdown", f"{map_dbl} _breakdown", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dbl, text)
+                  text = re.sub(r"\bFuture" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, double{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
                   text = re.sub(r"DropdownMenuItem" + GT + r"+", f"DropdownMenuItem{LT}String{GT}", text)
@@ -419,6 +451,38 @@ jobs:
               if path.name in clean_files:
                   continue
               text = path.read_text(encoding="utf-8")
+
+              if path.name == "pos_pro_service.dart":
+                  text = re.sub(r"Future" + GT + r"+\s+getShiftFinancialBreakdown", f"Future{LT}{map_dbl}{GT} getShiftFinancialBreakdown", text)
+                  text = re.sub(r"Future" + GT + r"+\s+getHeldCarts", f"{fut_list_map} getHeldCarts", text)
+                  text = re.sub(r"Future" + GT + r"+\s+holdCurrentCart", f"Future{LT}int{GT} holdCurrentCart", text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bFuture" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
+              if path.name == "advanced_checkout_dialog.dart":
+                  text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
+                  text = re.sub(r"DropdownButton" + GT + r"+", f"DropdownButton{LT}String{GT}", text)
+                  text = re.sub(r"DropdownMenuItem" + GT + r"+", f"DropdownMenuItem{LT}String{GT}", text)
+                  text = re.sub(r"Map" + GT + r"+\s+_rates", f"{map_dbl} _rates", text)
+                  text = re.sub(r"\bList" + GT + r"+", list_map, text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dyn, text)
+                  text = re.sub(r"\bFuture" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, dynamic{GT}{{", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\[", rf"\1{LT}{map_dyn}{GT}[", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
+
+              if path.name == "shift_z_report_screen.dart":
+                  text = re.sub(r"Map" + GT + r"+\s+_breakdown", f"{map_dbl} _breakdown", text)
+                  text = re.sub(r"\bMap" + GT + r"+", map_dbl, text)
+                  text = re.sub(r"\bFuture" + GT + r"+", f"Future{LT}void{GT}", text)
+                  text = re.sub(r"(^|[^\w" + GT + r"])" + GT + r"+\{", rf"\1{LT}String, double{GT}{{", text)
+                  path.write_text(text, encoding="utf-8")
+                  continue
 
               if path.name == "backup_and_settings_screen.dart":
                   text = re.sub(r"DropdownButtonFormField" + GT + r"+", f"DropdownButtonFormField{LT}String{GT}", text)
